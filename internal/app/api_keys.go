@@ -11,7 +11,7 @@ import (
 
 var apiKeyScopes = map[string]bool{
 	"search:read": true, "library:read": true, "requests:read": true,
-	"requests:create": true, "deletion:request": true,
+	"requests:create": true, "deletion:request": true, "stream:read": true,
 }
 
 type APIKey struct {
@@ -195,6 +195,10 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api/v2/search" && r.Method == "GET":
 		required = "search:read"
+	case (path == "/api/v2/providers/deezer/stream" ||
+		path == "/api/v2/providers/lossless/stream" ||
+		path == "/api/v2/providers/hitmo/stream") && r.Method == "GET":
+		required = "stream:read"
 	case path == "/api/v2/library" && r.Method == "GET":
 		required = "library:read"
 	case path == "/api/v2/requests" && r.Method == "GET":
@@ -219,6 +223,8 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 	switch required {
 	case "search:read":
 		a.search(w, r)
+	case "stream:read":
+		a.migrationRoutes(w, r, u)
 	case "library:read":
 		a.library(w, r)
 	case "requests:create":

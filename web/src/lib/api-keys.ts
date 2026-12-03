@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const apiKeyScopes = [
   { id: "search:read", label: "Search music" },
+  { id: "stream:read", label: "Play songs from providers" },
   { id: "library:read", label: "Read shared library" },
   { id: "requests:read", label: "Read your requests and progress" },
   { id: "requests:create", label: "Request music downloads" },

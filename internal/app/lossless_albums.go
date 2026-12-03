@@ -97,7 +97,7 @@ func losslessAlbumSummary(raw losslessAlbumRecord) (AlbumSummary, error) {
 		return AlbumSummary{}, errors.New("Incomplete Lossless.am album")
 	}
 	id, _ := strconv.ParseInt(string(raw.ID), 10, 64)
-	return AlbumSummary{Provider: "lossless", Source: raw.Source, SourceID: string(raw.ID), ID: id, Title: raw.Title, Artist: raw.Artists[0], TrackCount: raw.Count}, nil
+	return AlbumSummary{Provider: "lossless", Source: raw.Source, SourceID: string(raw.ID), ID: id, Title: raw.Title, Artist: raw.Artists[0], TrackCount: raw.Count, Artwork: raw.Picture.Medium}, nil
 }
 func losslessAlbumTarget(input string) (string, error) {
 	input = strings.TrimSpace(input)
