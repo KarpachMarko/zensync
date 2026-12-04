@@ -16,11 +16,14 @@ export type APIKey = {
   expires: number | null;
   created: string;
 };
-export const apiKeySchema = z.object({
+export const apiKeyScopeSchema = z.object({
+  scopes: z.array(z.string()).min(1, "Select at least one scope."),
+});
+
+export const apiKeySchema = apiKeyScopeSchema.extend({
   label: z.string().trim().min(1, "Enter a label.").max(100, "Use at most 100 characters."),
   expires: z.string().refine(
     (value) => !value || new Date(value).getTime() > Date.now(),
     "Choose a future expiration date.",
   ),
-  scopes: z.array(z.string()).min(1, "Select at least one scope."),
 });
