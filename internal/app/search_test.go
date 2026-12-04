@@ -125,9 +125,25 @@ func TestOptInDeezerArtistSearchAndDetails(t *testing.T) {
 		case "/artist/17":
 			send(w, 200, artist)
 		case "/artist/17/albums":
-			send(w, 200, map[string][]map[string]any{"data": {
-				{"id": 42, "title": "Blue", "cover_medium": "https://art.example.com/blue.jpg", "release_date": "2021-03-19"},
-			}})
+			switch r.URL.Query().Get("index") {
+			case "0":
+				send(w, 200, map[string]any{
+					"data": []map[string]any{
+						{"id": 42, "title": "Blue", "record_type": "album", "cover_medium": "https://art.example.com/blue.jpg", "release_date": "2021-03-19"},
+					},
+					"next": "/artist/17/albums?index=1",
+				})
+			case "1":
+				send(w, 200, map[string]any{
+					"data": []map[string]any{
+						{"id": 43, "title": "Tides", "record_type": "single"},
+						{"id": 44, "title": "Coast", "record_type": "ep"},
+					},
+				})
+			default:
+				t.Errorf("unexpected discography page: %s", r.URL.RawQuery)
+				http.NotFound(w, r)
+			}
 		default:
 			t.Errorf("unexpected provider endpoint: %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -155,8 +171,9 @@ func TestOptInDeezerArtistSearchAndDetails(t *testing.T) {
 		Warnings []string       `json:"warnings"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil ||
-		detail.Artist != artist || len(detail.Albums) != 1 ||
-		detail.Albums[0].Artist.Name != artist.Name || len(detail.Warnings) != 1 {
+		detail.Artist != artist || len(detail.Albums) != 3 ||
+		detail.Albums[0].Artist.Name != artist.Name || detail.Albums[0].ReleaseType != "album" ||
+		detail.Albums[1].ReleaseType != "single" || detail.Albums[2].ReleaseType != "ep" || len(detail.Warnings) != 1 {
 		t.Fatalf("unexpected artist detail: %s (%v)", w.Body, err)
 	}
 	expect(t, member.call("GET", "/api/v2/search?q=deezer%3Aartist%3A17%2Ftop&details=1", "", ""), 400)

@@ -395,6 +395,7 @@ type AlbumSummary struct {
 	TrackCount  int    `json:"trackCount,omitempty"`
 	Artwork     string `json:"artwork,omitempty"`
 	ReleaseDate string `json:"releaseDate,omitempty"`
+	ReleaseType string `json:"releaseType,omitempty"`
 }
 
 func (a *App) searchAlbums(ctx context.Context, q string) ([]AlbumSummary, error) {
