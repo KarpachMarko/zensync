@@ -190,6 +190,10 @@ CREATE TABLE IF NOT EXISTS metadata_jobs (
  state TEXT NOT NULL DEFAULT 'queued', message TEXT NOT NULL DEFAULT 'Queued for tag update',
  done INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS song_replacement_receipts (
+ job_id TEXT PRIMARY KEY REFERENCES metadata_jobs(id) ON DELETE CASCADE,
+ payload_hash TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS metadata_files (
  job_id TEXT NOT NULL REFERENCES metadata_jobs(id), song_id TEXT NOT NULL,
  file_path TEXT NOT NULL, before_hash TEXT NOT NULL, after_hash TEXT NOT NULL,

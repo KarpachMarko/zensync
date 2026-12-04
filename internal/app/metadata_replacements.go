@@ -51,7 +51,7 @@ func (a *App) replacementInputPath(input *recordingReplacement) (string, error) 
 	}
 	return input.InputPath, nil
 }
-func (a *App) queueExternalReplacement(w http.ResponseWriter, r *http.Request, u User, source, providerTarget, uploadID string, allow bool) {
+func (a *App) queueExternalReplacement(w http.ResponseWriter, r *http.Request, u User, source, providerTarget, uploadID string, allow bool, receipt *songReplacementReceipt) {
 	if source == "" || (providerTarget == "") == (uploadID == "") {
 		fail(w, 400, "Choose one replacement recording")
 		return
@@ -108,7 +108,7 @@ func (a *App) queueExternalReplacement(w http.ResponseWriter, r *http.Request, u
 		a.internal(w, err)
 		return
 	}
-	jid, err := a.queueMetadata([]metadataChange{{Song: current.Song, Edit: edit, MergeKind: "song", Replacement: input}}, u)
+	jid, err := a.queueMetadataWithReceipt([]metadataChange{{Song: current.Song, Edit: edit, MergeKind: "song", Replacement: input}}, u, receipt)
 	if err != nil {
 		fail(w, 409, err.Error())
 		return

@@ -41,6 +41,10 @@ type metadataChange struct {
 }
 
 func (a *App) queueMetadata(changes []metadataChange, u User) (string, error) {
+	return a.queueMetadataWithReceipt(changes, u, nil)
+}
+
+func (a *App) queueMetadataWithReceipt(changes []metadataChange, u User, receipt *songReplacementReceipt) (string, error) {
 	credentials, e := a.shared()
 	if e != nil {
 		return "", e
@@ -50,13 +54,27 @@ func (a *App) queueMetadata(changes []metadataChange, u User) (string, error) {
 		return "", e
 	}
 	defer tx.Rollback()
+	jid := id()
+	if receipt != nil {
+		jid = receipt.ID
+		var payloadHash string
+		e = tx.QueryRow(songReplacementReceiptLookup, jid, u.ID).Scan(&payloadHash)
+		if e == nil {
+			if payloadHash != receipt.PayloadHash {
+				return "", errors.New("Idempotency-Key was already used for a different replacement")
+			}
+			return jid, nil
+		}
+		if e != sql.ErrNoRows {
+			return "", e
+		}
+	}
 	if e = metadataQueueConflict(tx, changes); e != nil {
 		return "", e
 	}
 	if e = consolidationDeletionConflict(tx, changes); e != nil {
 		return "", e
 	}
-	jid := id()
 	for _, change := range changes {
 		if e = prepareConsolidationRemoval(tx, jid, credentials.URL, u, change); e != nil {
 			return "", e
@@ -70,6 +88,11 @@ func (a *App) queueMetadata(changes []metadataChange, u User) (string, error) {
 	}
 	if _, e = tx.Exec("INSERT INTO metadata_jobs(id,actor,changes,server_url) VALUES(?,?,?,?)", jid, u.ID, mustJSON(changes), credentials.URL); e != nil {
 		return "", e
+	}
+	if receipt != nil {
+		if _, e = tx.Exec("INSERT INTO song_replacement_receipts(job_id,payload_hash) VALUES(?,?)", jid, receipt.PayloadHash); e != nil {
+			return "", e
+		}
 	}
 	if e = audit(tx, u.ID, u.ID, "metadata.queued", jid); e != nil {
 		return "", e
@@ -135,20 +158,27 @@ func (a *App) existingMetadataEdit(s Song) (MetadataEdit, error) {
 	}
 	return edit, err
 }
+
+type metadataMergeInput struct {
+	SongOperation     string             `json:"songOperation"`
+	Metadata          *mergeSongMetadata `json:"metadata"`
+	Kind              string             `json:"kind"`
+	Source            string             `json:"source"`
+	Target            string             `json:"target"`
+	ProviderTarget    string             `json:"providerTarget"`
+	UploadID          string             `json:"uploadId"`
+	AllowFormatChange bool               `json:"allowFormatChange"`
+}
+
 func (a *App) mergeMetadata(w http.ResponseWriter, r *http.Request, u User) {
-	var in struct {
-		SongOperation     string             `json:"songOperation"`
-		Metadata          *mergeSongMetadata `json:"metadata"`
-		Kind              string             `json:"kind"`
-		Source            string             `json:"source"`
-		Target            string             `json:"target"`
-		ProviderTarget    string             `json:"providerTarget"`
-		UploadID          string             `json:"uploadId"`
-		AllowFormatChange bool               `json:"allowFormatChange"`
-	}
+	var in metadataMergeInput
 	if !decodeLimit(w, r, &in, 64<<10) {
 		return
 	}
+	a.applyMetadataMerge(w, r, u, in, nil)
+}
+
+func (a *App) applyMetadataMerge(w http.ResponseWriter, r *http.Request, u User, in metadataMergeInput, receipt *songReplacementReceipt) {
 	if in.SongOperation != "" && in.SongOperation != "merge" && in.SongOperation != "replace" {
 		fail(w, 400, "Choose Merge entries or Replace audio")
 		return
@@ -170,7 +200,7 @@ func (a *App) mergeMetadata(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	if in.Kind == "song" && (in.ProviderTarget != "" || in.UploadID != "") {
-		a.queueExternalReplacement(w, r, u, in.Source, in.ProviderTarget, in.UploadID, in.AllowFormatChange)
+		a.queueExternalReplacement(w, r, u, in.Source, in.ProviderTarget, in.UploadID, in.AllowFormatChange, receipt)
 		return
 	}
 	if (in.Kind != "artist" && in.Kind != "album" && in.Kind != "song") || in.Source == "" || in.Target == "" || in.Source == in.Target {
@@ -255,7 +285,7 @@ func (a *App) mergeMetadata(w http.ResponseWriter, r *http.Request, u User) {
 		}
 		changes = append(changes, metadataChange{Song: s, Edit: edit, MergeKind: in.Kind, Target: &target, ArtistMerge: identity, Replacement: libraryReplacement(in.Kind, in.AllowFormatChange)})
 	}
-	jid, e := a.queueMetadata(changes, u)
+	jid, e := a.queueMetadataWithReceipt(changes, u, receipt)
 	if e != nil {
 		fail(w, 409, e.Error())
 		return

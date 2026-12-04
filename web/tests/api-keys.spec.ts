@@ -8,7 +8,7 @@ test("creates one labeled key with chosen scopes and expiration, then revokes it
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
     if (path.endsWith("/setup")) return route.fulfill({ json: { required: false } });
-    if (path.endsWith("/session")) return route.fulfill({ json: { user: { id: "member", username: "member", role: "member", quality: ["320"] }, csrf: "fixture" } });
+    if (path.endsWith("/session")) return route.fulfill({ json: { user: { id: "admin", username: "admin", role: "admin", quality: ["320"] }, csrf: "fixture" } });
     if (path === "/api/v2/api-keys") {
       if (method === "POST") {
         created = route.request().postDataJSON() as Omit<Key, "id" | "created">;
@@ -31,11 +31,14 @@ test("creates one labeled key with chosen scopes and expiration, then revokes it
   expect(created).toBeUndefined();
   await page.getByLabel("Label", { exact: true }).fill("My music app");
   await page.getByLabel("Expiration date (optional)").fill("2099-12-31T12:00");
+  const replacementScope = page.getByRole("checkbox", { name: "Replace song audio (administrators only)" });
+  await expect(replacementScope).not.toBeChecked();
+  await replacementScope.check();
   await page.getByRole("checkbox", { name: "Request song deletion and read its status" }).check();
   await page.getByRole("button", { name: "Create API key", exact: true }).click();
   await expect(page.locator('input[value="one-time-secret"]')).toBeVisible();
   expect(created?.label).toBe("My music app");
-  expect(created?.scopes).toEqual(["search:read", "library:read", "requests:read", "requests:create", "deletion:request"]);
+  expect(created?.scopes).toEqual(["search:read", "library:read", "requests:read", "requests:create", "song-replacement:write", "deletion:request"]);
   expect(created?.expires).toBeGreaterThan(Date.now() / 1000);
   await page.getByRole("button", { name: "Revoke My music app" }).click();
   await expect(page.getByText("No API keys yet.")).toBeVisible();

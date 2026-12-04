@@ -11,7 +11,7 @@ import (
 
 var apiKeyScopes = map[string]bool{
 	"search:read": true, "library:read": true, "requests:read": true,
-	"requests:create": true, "deletion:request": true, "stream:read": true,
+	"requests:create": true, "deletion:request": true, "stream:read": true, "song-replacement:write": true,
 }
 
 type APIKey struct {
@@ -205,6 +205,9 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 		required = "requests:read"
 	case path == "/api/v2/requests" && r.Method == "POST":
 		required = "requests:create"
+	case path == songReplacementPath && r.Method == "POST",
+		strings.HasPrefix(path, songReplacementPath+"/") && r.Method == "GET":
+		required = "song-replacement:write"
 	case path == "/api/v2/deletion-requests" && r.Method == "POST":
 		required = "deletion:request"
 	case strings.HasPrefix(path, "/api/v2/deletion-requests/") && r.Method == "GET":
@@ -233,6 +236,8 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 		// Even an administrator's integration key reads only its owner's requests.
 		u.Role = "member"
 		a.listRequests(w, u)
+	case "song-replacement:write":
+		a.songReplacementRoutes(w, r, u)
 	case "deletion:request":
 		if r.Method == "POST" {
 			a.createDeletionRequest(w, r, u)

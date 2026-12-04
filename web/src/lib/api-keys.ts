@@ -6,6 +6,7 @@ export const apiKeyScopes = [
   { id: "library:read", label: "Read shared library" },
   { id: "requests:read", label: "Read your requests and progress" },
   { id: "requests:create", label: "Request music downloads" },
+  { id: "song-replacement:write", label: "Replace song audio (administrators only)" },
   { id: "deletion:request", label: "Request song deletion and read its status" },
 ] as const;
 export type APIKey = {
