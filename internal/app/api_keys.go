@@ -11,7 +11,7 @@ import (
 
 var apiKeyScopes = map[string]bool{
 	"search:read": true, "library:read": true, "requests:read": true,
-	"requests:create": true, "deletion:request": true,
+	"requests:create": true, "deletion:request": true, "stream:read": true, "song-replacement:write": true,
 }
 
 type APIKey struct {
@@ -35,6 +35,10 @@ func (a *App) apiKeyRoutes(w http.ResponseWriter, r *http.Request, u User) {
 		key := strings.TrimPrefix(r.URL.Path, base+"/")
 		if key == "" || strings.Contains(key, "/") {
 			fail(w, 404, "API key not found")
+			return
+		}
+		if r.Method == "PATCH" && !legacy {
+			a.updateAPIKeyScopes(w, r, u, key)
 			return
 		}
 		if r.Method != "DELETE" {
@@ -103,21 +107,9 @@ func (a *App) apiKeyRoutes(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, 400, "Enter a label of 1 to 100 characters")
 		return
 	}
-	if len(in.Scopes) == 0 {
-		fail(w, 400, "Select at least one scope")
+	scopes := validatedAPIKeyScopes(w, in.Scopes)
+	if scopes == nil {
 		return
-	}
-	scopes := []string{}
-	seen := map[string]bool{}
-	for _, scope := range in.Scopes {
-		if !apiKeyScopes[scope] {
-			fail(w, 400, "Unknown API key scope")
-			return
-		}
-		if !seen[scope] {
-			scopes = append(scopes, scope)
-			seen[scope] = true
-		}
 	}
 	if in.Expires != nil && *in.Expires <= time.Now().Unix() {
 		fail(w, 400, "Expiration must be in the future")
@@ -158,6 +150,68 @@ func (a *App) apiKeyRoutes(w http.ResponseWriter, r *http.Request, u User) {
 	send(w, 201, key)
 }
 
+func validatedAPIKeyScopes(w http.ResponseWriter, requested []string) []string {
+	if len(requested) == 0 {
+		fail(w, 400, "Select at least one scope")
+		return nil
+	}
+	scopes := []string{}
+	seen := map[string]bool{}
+	for _, scope := range requested {
+		if !apiKeyScopes[scope] {
+			fail(w, 400, "Unknown API key scope")
+			return nil
+		}
+		if !seen[scope] {
+			scopes = append(scopes, scope)
+			seen[scope] = true
+		}
+	}
+	return scopes
+}
+
+func (a *App) updateAPIKeyScopes(w http.ResponseWriter, r *http.Request, u User, key string) {
+	var in struct {
+		Scopes []string `json:"scopes"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	scopes := validatedAPIKeyScopes(w, in.Scopes)
+	if scopes == nil {
+		return
+	}
+	tx, err := a.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(r.Context(), "UPDATE api_keys SET scopes=? WHERE id=? AND owner=?", mustJSON(scopes), key, u.ID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if n != 1 {
+		fail(w, 404, "API key not found")
+		return
+	}
+	if err = audit(tx, u.ID, u.ID, "api_key.scopes_updated", key); err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	requestLogger(r.Context()).Info("API key scopes updated", "updated_key_id", key, "scopes", scopes)
+	send(w, 200, map[string][]string{"scopes": scopes})
+}
+
 func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	var u User
@@ -195,12 +249,19 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api/v2/search" && r.Method == "GET":
 		required = "search:read"
+	case (path == "/api/v2/providers/deezer/stream" ||
+		path == "/api/v2/providers/lossless/stream" ||
+		path == "/api/v2/providers/hitmo/stream") && r.Method == "GET":
+		required = "stream:read"
 	case path == "/api/v2/library" && r.Method == "GET":
 		required = "library:read"
 	case path == "/api/v2/requests" && r.Method == "GET":
 		required = "requests:read"
 	case path == "/api/v2/requests" && r.Method == "POST":
 		required = "requests:create"
+	case path == songReplacementPath && r.Method == "POST",
+		strings.HasPrefix(path, songReplacementPath+"/") && r.Method == "GET":
+		required = "song-replacement:write"
 	case path == "/api/v2/deletion-requests" && r.Method == "POST":
 		required = "deletion:request"
 	case strings.HasPrefix(path, "/api/v2/deletion-requests/") && r.Method == "GET":
@@ -219,6 +280,8 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 	switch required {
 	case "search:read":
 		a.search(w, r)
+	case "stream:read":
+		a.migrationRoutes(w, r, u)
 	case "library:read":
 		a.library(w, r)
 	case "requests:create":
@@ -227,6 +290,8 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 		// Even an administrator's integration key reads only its owner's requests.
 		u.Role = "member"
 		a.listRequests(w, u)
+	case "song-replacement:write":
+		a.songReplacementRoutes(w, r, u)
 	case "deletion:request":
 		if r.Method == "POST" {
 			a.createDeletionRequest(w, r, u)

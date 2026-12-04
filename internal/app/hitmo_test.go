@@ -93,7 +93,7 @@ func TestHitmoAcquisition(t *testing.T) {
 			io.WriteString(w, hitmoFixture)
 			return
 		}
-		if r.URL.Path == "/s1/get/music/20260506/Artist_-_Song_42.mp3" {
+		if r.URL.Path == "/s1/get/music/20260506/Artist_-_Song_42.mp3" || r.URL.Path == "/s3/get/music/20260506/Artist_-_Song_42.mp3" {
 			w.Header().Set("Content-Type", "audio/mpeg")
 			data, _ := os.ReadFile(audio)
 			w.Write(data)
@@ -105,6 +105,12 @@ func TestHitmoAcquisition(t *testing.T) {
 		switch mode {
 		case "cdn":
 			http.Redirect(w, r, "https://cdn13.deliciousoranges.com/s1"+r.URL.Path, 302)
+		case "s3-cdn":
+			http.Redirect(w, r, "https://cdn5.deliciousoranges.com/s3"+r.URL.Path, 302)
+		case "wrong-s3-file":
+			http.Redirect(w, r, "https://cdn5.deliciousoranges.com/s3/get/music/other.mp3", 302)
+		case "wrong-s3-host":
+			http.Redirect(w, r, "https://other.example/s3"+r.URL.Path, 302)
 		case "wrong-cdn-file":
 			http.Redirect(w, r, "https://cdn13.deliciousoranges.com/s1/get/music/other.mp3", 302)
 		case "redirect":
@@ -128,7 +134,18 @@ func TestHitmoAcquisition(t *testing.T) {
 	for i, tc := range []struct {
 		mode, profile string
 		success       bool
-	}{{"audio", `["lossless"]`, false}, {"audio", `["320"]`, false}, {"html", `["128"]`, false}, {"redirect", `["128"]`, false}, {"wrong-cdn-file", `["128"]`, false}, {"cdn", `["128"]`, true}, {"audio", `["128"]`, true}} {
+	}{
+		{"audio", `["lossless"]`, false},
+		{"audio", `["320"]`, false},
+		{"html", `["128"]`, false},
+		{"redirect", `["128"]`, false},
+		{"wrong-cdn-file", `["128"]`, false},
+		{"cdn", `["128"]`, true},
+		{"s3-cdn", `["128"]`, true},
+		{"wrong-s3-file", `["128"]`, false},
+		{"wrong-s3-host", `["128"]`, false},
+		{"audio", `["128"]`, true},
+	} {
 		mode = tc.mode
 		rel, quality, err := p.Acquire(context.Background(), fmt.Sprintf("job-%d", i), "hitmo:track:42", track, tc.profile)
 		if tc.success {

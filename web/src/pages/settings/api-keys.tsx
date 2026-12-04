@@ -5,12 +5,78 @@ import { Caption, SectionHeading, Text } from "@/components/typography";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useAppForm } from "@/hooks/use-app-form";
-import { apiKeySchema, apiKeyScopes, type APIKey } from "@/lib/api-keys";
+import { apiKeySchema, apiKeyScopes, apiKeyScopeSchema, type APIKey } from "@/lib/api-keys";
 import { useState } from "react";
 import { toast } from "sonner";
+
+function ScopeChoices({ scopes, onChange, onBlur, disabled, errors }: {
+  scopes: string[];
+  onChange: (scopes: string[]) => void;
+  onBlur: () => void;
+  disabled: boolean;
+  errors: readonly unknown[];
+}) {
+  return (
+    <fieldset className="my-5 space-y-3 border-0 p-0" disabled={disabled}>
+      <legend className="mb-3 text-sm font-semibold">Scopes</legend>
+      {apiKeyScopes.map((scope) => (
+        <FieldLabel key={scope.id} className="m-0 flex-row items-center gap-3">
+          <Checkbox
+            checked={scopes.includes(scope.id)}
+            onBlur={onBlur}
+            onCheckedChange={(checked) => onChange(checked === true ? [...scopes, scope.id] : scopes.filter((value) => value !== scope.id))}
+          />
+          {scope.label}
+        </FieldLabel>
+      ))}
+      <ValidationErrors errors={errors} />
+    </fieldset>
+  );
+}
+
+function EditKeyScopes({ apiKey, disabled }: { apiKey: APIKey; disabled: boolean }) {
+  const { api, isPending } = useApiMutation();
+  const [open, setOpen] = useState(false);
+  const form = useAppForm({
+    defaultValues: { scopes: apiKey.scopes },
+    validators: { onSubmit: apiKeyScopeSchema },
+    onSubmit: async ({ value }) => {
+      try {
+        await api(`/api-keys/${encodeURIComponent(apiKey.id)}`, "PATCH", value);
+        toast.success("API key scopes updated.");
+        setOpen(false);
+      } catch { /* Shared mutation hook reports failures. */ }
+    },
+  });
+  return (
+    <Dialog open={open} onOpenChange={(next) => {
+      if (isPending) return;
+      if (next) form.reset({ scopes: apiKey.scopes });
+      setOpen(next);
+    }}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" disabled={disabled} aria-label={`Edit scopes for ${apiKey.label}`}>Edit scopes</Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto" showCloseButton={!isPending}>
+        <DialogTitle>Edit scopes for {apiKey.label}</DialogTitle>
+        <DialogDescription>Changes apply to your existing token as soon as you save.</DialogDescription>
+        <form noValidate onSubmit={(event) => { event.preventDefault(); void form.handleSubmit(); }}>
+          <form.Field name="scopes">
+            {(field) => <ScopeChoices scopes={field.state.value} onChange={field.handleChange} onBlur={field.handleBlur} disabled={isPending} errors={field.state.meta.errors} />}
+          </form.Field>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={isPending} onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={isPending}>{isPending ? "Saving scopes…" : "Save scopes"}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function ApiKeys() {
   const { api, isPending } = useApiMutation();
@@ -58,18 +124,7 @@ export function ApiKeys() {
         </form.AppField>
         <Caption>Leave empty for a key that does not expire. Dates use your local time.</Caption>
         <form.Field name="scopes">
-          {(field) => (
-            <fieldset className="my-5 space-y-3 border-0 p-0" disabled={isPending}>
-              <legend className="mb-3 text-sm font-semibold">Scopes</legend>
-              {apiKeyScopes.map((scope) => (
-                <FieldLabel key={scope.id} className="m-0 flex-row items-center gap-3">
-                  <Checkbox checked={field.state.value.includes(scope.id)} onBlur={field.handleBlur} onCheckedChange={(checked) => field.handleChange(checked === true ? [...field.state.value, scope.id] : field.state.value.filter((value) => value !== scope.id))} />
-                  {scope.label}
-                </FieldLabel>
-              ))}
-              <ValidationErrors errors={field.state.meta.errors} />
-            </fieldset>
-          )}
+          {(field) => <ScopeChoices scopes={field.state.value} onChange={field.handleChange} onBlur={field.handleBlur} disabled={isPending} errors={field.state.meta.errors} />}
         </form.Field>
         {actionError && <Text role="alert">{actionError}</Text>}
         <Button disabled={isPending}>{isPending ? "Creating API key…" : "Create API key"}</Button>
@@ -85,6 +140,7 @@ export function ApiKeys() {
               {key.expires !== null && key.expires * 1000 <= Date.now() && <Badge variant="outline">Expired</Badge>}
             </div>
           </div>
+          <EditKeyScopes apiKey={key} disabled={isPending} />
           <Button variant="outline" disabled={isPending} aria-label={`Revoke ${key.label}`} onClick={async () => {
             try {
               await api(`/api-keys/${key.id}`, "DELETE");

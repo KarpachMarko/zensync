@@ -112,3 +112,69 @@ func TestKeywordSearchOmitsSingleTrackAlbums(t *testing.T) {
 		t.Fatalf("single album should be omitted while its song remains: %s", w.Body)
 	}
 }
+
+func TestOptInDeezerArtistSearchAndDetails(t *testing.T) {
+	a, _, member := albumFixture(t)
+	artist := deezerArtist{ID: 17, Name: "Cove", Picture: "https://art.example.com/cove.jpg"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search/track", "/search/album", "/artist/17/top":
+			http.Error(w, "unavailable", http.StatusBadGateway)
+		case "/search/artist":
+			send(w, 200, map[string][]deezerArtist{"data": {artist, artist}})
+		case "/artist/17":
+			send(w, 200, artist)
+		case "/artist/17/albums":
+			switch r.URL.Query().Get("index") {
+			case "0":
+				send(w, 200, map[string]any{
+					"data": []map[string]any{
+						{"id": 42, "title": "Blue", "record_type": "album", "cover_medium": "https://art.example.com/blue.jpg", "release_date": "2021-03-19"},
+					},
+					"next": "/artist/17/albums?index=1",
+				})
+			case "1":
+				send(w, 200, map[string]any{
+					"data": []map[string]any{
+						{"id": 43, "title": "Tides", "record_type": "single"},
+						{"id": 44, "title": "Coast", "record_type": "ep"},
+					},
+				})
+			default:
+				t.Errorf("unexpected discography page: %s", r.URL.RawQuery)
+				http.NotFound(w, r)
+			}
+		default:
+			t.Errorf("unexpected provider endpoint: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	a.deezerURL = server.URL
+	expect(t, member.call("GET", "/api/v2/search?q=Cove&details=1", "", ""), 502)
+	w := member.call("GET", "/api/v2/search?q=Cove&details=1&artists=1", "", "")
+	expect(t, w, 200)
+	var search struct {
+		Artists  []deezerArtist `json:"artists"`
+		Warnings []string       `json:"warnings"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &search); err != nil ||
+		len(search.Artists) != 1 || search.Artists[0] != artist || len(search.Warnings) != 2 {
+		t.Fatalf("unexpected artist search: %s (%v)", w.Body, err)
+	}
+
+	w = member.call("GET", "/api/v2/search?q=deezer%3Aartist%3A17&details=1", "", "")
+	expect(t, w, 200)
+	var detail struct {
+		Artist   deezerArtist   `json:"artist"`
+		Albums   []AlbumSummary `json:"albums"`
+		Warnings []string       `json:"warnings"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil ||
+		detail.Artist != artist || len(detail.Albums) != 3 ||
+		detail.Albums[0].Artist.Name != artist.Name || detail.Albums[0].ReleaseType != "album" ||
+		detail.Albums[1].ReleaseType != "single" || detail.Albums[2].ReleaseType != "ep" || len(detail.Warnings) != 1 {
+		t.Fatalf("unexpected artist detail: %s (%v)", w.Body, err)
+	}
+	expect(t, member.call("GET", "/api/v2/search?q=deezer%3Aartist%3A17%2Ftop&details=1", "", ""), 400)
+}

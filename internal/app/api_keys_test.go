@@ -82,3 +82,49 @@ func TestLegacyAPIKeyMigration(t *testing.T) {
 		t.Fatal(count, e)
 	}
 }
+
+func TestAPIKeyOwnerCanEditScopesWithoutRotatingToken(t *testing.T) {
+	f := newDeletionFixture(t)
+	const base = "/api/v2/api-keys"
+	created := f.member.call("POST", base, `{"label":"Cove","scopes":["search:read"],"expires":4102444800}`, "")
+	expect(t, created, 201)
+	var key APIKey
+	if err := json.Unmarshal(created.Body.Bytes(), &key); err != nil {
+		t.Fatal(err)
+	}
+	path := base + "/" + key.ID
+	bearer := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+key.Token)
+		w := httptest.NewRecorder()
+		f.a.Handler().ServeHTTP(w, r)
+		return w
+	}
+
+	const change = `{"scopes":["requests:read","requests:read"]}`
+	expect(t, f.admin.call("PATCH", path, change, ""), 404)
+	expect(t, bearer("PATCH", path, change), 403)
+	expect(t, bearer("GET", "/api/v2/requests", ""), 403)
+	expect(t, f.member.call("PATCH", path, `{"scopes":[]}`, ""), 400)
+	expect(t, f.member.call("PATCH", path, `{"scopes":["unknown:scope"]}`, ""), 400)
+
+	patch := f.member.call("PATCH", path, change, "")
+	expect(t, patch, 200)
+	if strings.TrimSpace(patch.Body.String()) != `{"scopes":["requests:read"]}` {
+		t.Fatal("Unexpected scope response")
+	}
+	expect(t, bearer("GET", "/api/v2/requests", ""), 200)
+	expect(t, bearer("GET", "/api/v2/search?q=Song", ""), 403)
+
+	list := f.member.call("GET", base, "", "")
+	expect(t, list, 200)
+	var keys []APIKey
+	if err := json.Unmarshal(list.Body.Bytes(), &keys); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 1 || keys[0].ID != key.ID || keys[0].Label != key.Label ||
+		keys[0].Created != key.Created || keys[0].Expires == nil || *keys[0].Expires != *key.Expires ||
+		keys[0].Token != "" || strings.Join(keys[0].Scopes, ",") != "requests:read" {
+		t.Fatal("Scope editing changed key metadata or exposed the token")
+	}
+}

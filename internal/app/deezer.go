@@ -185,6 +185,10 @@ func (a *App) search(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Search is too long")
 		return
 	}
+	if strings.HasPrefix(q, "deezer:artist:") && r.URL.Query().Get("details") == "1" {
+		a.deezerArtistDetails(w, r, strings.TrimPrefix(q, "deezer:artist:"))
+		return
+	}
 	if strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://") || strings.HasPrefix(q, "deezer:") {
 		resource, err := a.resolveDeezerResource(r.Context(), q)
 		if err != nil {
@@ -220,20 +224,31 @@ func (a *App) search(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("details") == "1" {
 		tracks, trackErr := a.searchDeezer(r.Context(), q)
 		albums, albumErr := a.searchAlbums(r.Context(), q)
-		if trackErr != nil && albumErr != nil {
+		result := map[string]any{"tracks": tracks, "albums": albums}
+		warnings := []string{}
+		failed := trackErr != nil && albumErr != nil
+		if r.URL.Query().Get("artists") == "1" {
+			artists, artistErr := a.searchDeezerArtists(r.Context(), q)
+			result["artists"] = artists
+			failed = failed && artistErr != nil
+			if artistErr != nil {
+				warnings = append(warnings, "Artist search is temporarily unavailable.")
+			}
+		}
+		if failed {
 			fail(w, 502, "Deezer search is unavailable; try again later")
 			return
 		}
-		warnings := []string{}
 		if trackErr != nil {
-			tracks = []Track{}
-			warnings = append(warnings, "Song search is temporarily unavailable. Album results are shown.")
+			result["tracks"] = []Track{}
+			warnings = append(warnings, "Song search is temporarily unavailable.")
 		}
 		if albumErr != nil {
-			albums = []AlbumSummary{}
-			warnings = append(warnings, "Album search is temporarily unavailable. Song results are shown.")
+			result["albums"] = []AlbumSummary{}
+			warnings = append(warnings, "Album search is temporarily unavailable.")
 		}
-		send(w, 200, map[string]any{"tracks": tracks, "albums": albums, "warnings": warnings})
+		result["warnings"] = warnings
+		send(w, 200, result)
 		return
 	}
 	out, e := a.searchDeezer(r.Context(), q)
@@ -371,13 +386,16 @@ func (a *App) albumTracks(ctx context.Context, id string) ([]Track, error) {
 }
 
 type AlbumSummary struct {
-	Provider   string `json:"provider,omitempty"`
-	Source     string `json:"source,omitempty"`
-	SourceID   string `json:"sourceId,omitempty"`
-	ID         int64  `json:"id"`
-	Title      string `json:"title"`
-	Artist     Artist `json:"artist"`
-	TrackCount int    `json:"trackCount,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Source      string `json:"source,omitempty"`
+	SourceID    string `json:"sourceId,omitempty"`
+	ID          int64  `json:"id"`
+	Title       string `json:"title"`
+	Artist      Artist `json:"artist"`
+	TrackCount  int    `json:"trackCount,omitempty"`
+	Artwork     string `json:"artwork,omitempty"`
+	ReleaseDate string `json:"releaseDate,omitempty"`
+	ReleaseType string `json:"releaseType,omitempty"`
 }
 
 func (a *App) searchAlbums(ctx context.Context, q string) ([]AlbumSummary, error) {
@@ -391,6 +409,7 @@ func (a *App) searchAlbums(ctx context.Context, q string) ([]AlbumSummary, error
 			Title  string `json:"title"`
 			Artist Artist `json:"artist"`
 			Count  int    `json:"nb_tracks"`
+			Cover  string `json:"cover_medium"`
 		} `json:"data"`
 	}
 	if e := a.deezer(ctx, "/search/album?limit=20&q="+url.QueryEscape(q), &response); e != nil {
@@ -400,7 +419,7 @@ func (a *App) searchAlbums(ctx context.Context, q string) ([]AlbumSummary, error
 	for _, a := range response.Data {
 		if a.ID > 0 && a.Title != "" && a.Count != 1 && !seen[a.ID] {
 			seen[a.ID] = true
-			out = append(out, AlbumSummary{ID: a.ID, Title: a.Title, Artist: a.Artist, TrackCount: a.Count})
+			out = append(out, AlbumSummary{ID: a.ID, Title: a.Title, Artist: a.Artist, TrackCount: a.Count, Artwork: a.Cover})
 		}
 	}
 	return out, nil
