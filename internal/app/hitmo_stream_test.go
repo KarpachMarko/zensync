@@ -116,11 +116,17 @@ func TestHitmoStreamWithoutRequest(t *testing.T) {
 	}
 }
 
-func TestHitmoStreamPrefersLowQualityAndSupportsPeaches(t *testing.T) {
+func TestHitmoStreamSelectsAudioAndSupportsDeliveryPaths(t *testing.T) {
 	const lowPath = "/get/cuts/aa/bb/recording/42/Artist_-_Song_b128f0d2.mp3"
-	for _, tc := range []struct{ name, mediaURL, redirect, path string }{
-		{"low quality", lowPath, "https://cdn13.deliciousoranges.com/s1" + lowPath, "/s1" + lowPath},
-		{"reported delivery host", "/get/music/20260506/Artist_-_Song_42.mp3", "https://s3.deliciouspeaches.com/get/music/20260506/Artist_-_Song_42.mp3", "/get/music/20260506/Artist_-_Song_42.mp3"},
+	for _, tc := range []struct {
+		name, mediaURL, redirect, path string
+		rejected                       bool
+	}{
+		{"low quality", lowPath, "https://cdn13.deliciousoranges.com/s1" + lowPath, "/s1" + lowPath, false},
+		{"observed s2 cut redirect", lowPath, "https://cdn5.deliciousoranges.com/s2" + lowPath, "/s2" + lowPath, false},
+		{"s2 redirect changes the recording", lowPath, "https://cdn5.deliciousoranges.com/s2/get/cuts/other.mp3", "", true},
+		{"s2 redirect changes the host", lowPath, "https://other.example/s2" + lowPath, "", true},
+		{"reported delivery host", "/get/music/20260506/Artist_-_Song_42.mp3", "https://s3.deliciouspeaches.com/get/music/20260506/Artist_-_Song_42.mp3", "/get/music/20260506/Artist_-_Song_42.mp3", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			delivered := false
@@ -163,6 +169,13 @@ func TestHitmoStreamPrefersLowQualityAndSupportsPeaches(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := hitmoStreamCall(c, "hitmo:track:42", "session-123", "bytes=0-3")
+			if tc.rejected {
+				expect(t, w, 502)
+				if delivered {
+					t.Fatal("untrusted redirect was followed")
+				}
+				return
+			}
 			expect(t, w, 206)
 			if !delivered || w.Body.String() != "0123" {
 				t.Fatal("listening did not reach selected media")

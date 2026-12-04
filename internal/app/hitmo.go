@@ -80,15 +80,22 @@ func (p hitmoProvider) fetch(ctx context.Context, path, byteRange string, stream
 	client.Jar = nil
 	client.Timeout = 2 * time.Minute
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		// Full MP3 links redirect once to Hitmo's observed delivery CDN. Keep the
-		// selected file path intact and reject all other destinations and chains.
+		// Follow one redirect to a known delivery host for the same recording.
 		u := next.URL
-		if (strings.HasPrefix(path, "/get/music/") || strings.HasPrefix(path, "/get/cuts/")) && len(via) == 1 && u.Scheme == "https" && u.Port() == "" && u.User == nil && hitmoAudioCDN.MatchString(u.Host) && (u.Path == "/s1"+via[0].URL.Path || u.Path == via[0].URL.Path) && u.RawQuery == "" && u.Fragment == "" {
-			next.Header.Del("Cookie")
-			next.Header.Del("Authorization")
-			return nil
+		music := strings.HasPrefix(path, "/get/music/")
+		cut := strings.HasPrefix(path, "/get/cuts/")
+		if len(via) != 1 || (!music && !cut) || u.Scheme != "https" || u.User != nil ||
+			!hitmoAudioCDN.MatchString(u.Host) || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("Untrusted Hitmo redirect")
 		}
-		return errors.New("Untrusted Hitmo redirect")
+		original := via[0].URL.Path
+		s2Cut := streaming && cut && strings.HasSuffix(u.Host, ".deliciousoranges.com") && u.Path == "/s2"+original
+		if u.Path != original && u.Path != "/s1"+original && !s2Cut {
+			return errors.New("Untrusted Hitmo redirect")
+		}
+		next.Header.Del("Cookie")
+		next.Header.Del("Authorization")
+		return nil
 	}
 	resp, err := client.Do(req)
 	if err != nil {
