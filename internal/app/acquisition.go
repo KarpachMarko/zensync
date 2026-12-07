@@ -101,8 +101,18 @@ func (a *App) validateAudio(path string, t Track, quality string) error {
 	if t.ISRC != "" && !strings.EqualFold(tags["isrc"], t.ISRC) && !strings.EqualFold(tags["tsrc"], t.ISRC) {
 		return errors.New("Downloaded ISRC differs from the selected recording")
 	}
-	if normalized(tags["title"]) != normalized(trackLabel(t)) || !artistMatches(t, tags["artist"]) || (t.Provider != "hitmo" && normalized(tags["album"]) != normalized(t.Album.Title)) {
-		return errors.New("Downloaded tags differ from the selected track; review is required")
+	var mismatchedTags []string
+	if normalized(tags["title"]) != normalized(trackLabel(t)) {
+		mismatchedTags = append(mismatchedTags, "title")
+	}
+	if !artistMatches(t, tags["artist"]) {
+		mismatchedTags = append(mismatchedTags, "artist")
+	}
+	if t.Provider != "hitmo" && normalized(tags["album"]) != normalized(t.Album.Title) {
+		mismatchedTags = append(mismatchedTags, "album")
+	}
+	if len(mismatchedTags) > 0 {
+		return fmt.Errorf("Downloaded tags differ from the selected track (%s); review is required", strings.Join(mismatchedTags, ", "))
 	}
 	tolerance := verifiedDurationTolerance(t.Duration, t.ISRC != "")
 	if !validDuration(duration) || !validDuration(t.Duration) {
