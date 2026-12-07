@@ -101,8 +101,19 @@ func (a *App) validateAudio(path string, t Track, quality string) error {
 	if t.ISRC != "" && !strings.EqualFold(tags["isrc"], t.ISRC) && !strings.EqualFold(tags["tsrc"], t.ISRC) {
 		return errors.New("Downloaded ISRC differs from the selected recording")
 	}
-	if normalized(tags["title"]) != normalized(trackLabel(t)) || !artistMatches(t, tags["artist"]) || (t.Provider != "hitmo" && normalized(tags["album"]) != normalized(t.Album.Title)) {
-		return errors.New("Downloaded tags differ from the selected track; review is required")
+	var mismatchedTags []string
+	if normalized(tags["title"]) != normalized(trackLabel(t)) {
+		mismatchedTags = append(mismatchedTags, "title")
+	}
+	if !artistMatches(t, tags["artist"]) {
+		mismatchedTags = append(mismatchedTags, "artist")
+	}
+	if t.Provider != "hitmo" && normalized(tags["album"]) != normalized(t.Album.Title) {
+		mismatchedTags = append(mismatchedTags, "album")
+	}
+	artistOnly := len(mismatchedTags) == 1 && mismatchedTags[0] == "artist"
+	if len(mismatchedTags) > 0 && !artistOnly {
+		return fmt.Errorf("Downloaded tags differ from the selected track (%s); review is required", strings.Join(mismatchedTags, ", "))
 	}
 	tolerance := verifiedDurationTolerance(t.Duration, t.ISRC != "")
 	if !validDuration(duration) || !validDuration(t.Duration) {
@@ -131,6 +142,13 @@ func (a *App) validateAudio(path string, t Track, quality string) error {
 	}
 	if mismatch != nil {
 		return mismatch
+	}
+	if artistOnly {
+		checksum, err := hashFile(path)
+		if err != nil {
+			return err
+		}
+		return &replacementArtistMismatch{path: path, checksum: checksum, downloaded: reviewMetadata(p)}
 	}
 	return nil
 }
@@ -233,9 +251,13 @@ func (a *App) acquire(ctx context.Context, jid, target string, t Track, profile,
 			return "", "", err
 		}
 		for _, path := range existing {
-			if a.validateAudio(path, t, quality) == nil {
+			validation := a.validateAudio(path, t, quality)
+			if validation == nil {
 				rel, err := a.finishAcquired(jid, target, path, t, quality, sinks)
 				return rel, quality, err
+			}
+			if acceptsArtistReview(sinks, validation) {
+				return "", "", validation
 			}
 			if e = os.Remove(path); e != nil {
 				return "", "", errors.New("Cannot remove invalid staged output before retry")
@@ -333,6 +355,9 @@ func (a *App) acquire(ctx context.Context, jid, target string, t Track, profile,
 		}
 		a.jobState(jid, "validating", "Verifying audio, tags, duration and quality")
 		if e = a.validateAudio(paths[0], t, quality); e != nil {
+			if acceptsArtistReview(sinks, e) {
+				return "", "", e
+			}
 			failures = append(failures, quality+": "+e.Error())
 			continue
 		}
@@ -360,11 +385,19 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-type acquiredAudioSink func(string, Track, string) (string, error)
+type acquiredAudioSink struct {
+	save              func(string, Track, string) (string, error)
+	allowArtistReview bool
+}
+
+func acceptsArtistReview(sinks []acquiredAudioSink, err error) bool {
+	var mismatch *replacementArtistMismatch
+	return len(sinks) > 0 && sinks[0].allowArtistReview && errors.As(err, &mismatch)
+}
 
 func (a *App) finishAcquired(job, target, path string, track Track, quality string, sinks []acquiredAudioSink) (string, error) {
 	if len(sinks) > 0 {
-		return sinks[0](path, track, quality)
+		return sinks[0].save(path, track, quality)
 	}
 	return a.placeAudio(job, target, path, track, quality)
 }

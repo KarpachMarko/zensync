@@ -61,6 +61,12 @@ func TestVerifiedISRCAllowsSmallCatalogDurationDiscrepancy(t *testing.T) {
 	if err = a.validateAudio(file, track, "lossless"); err != nil {
 		t.Fatal(err)
 	}
+	wrongTags := track
+	wrongTags.Title = "Unrelated title"
+	wrongTags.Artist.Name = "Unrelated artist"
+	if err = a.validateAudio(file, wrongTags, "lossless"); err == nil || !strings.Contains(err.Error(), "(title, artist)") || strings.Contains(err.Error(), "Unrelated") {
+		t.Fatalf("mismatched fields were accepted or improperly reported: %v", err)
+	}
 	track.ISRC = ""
 	if err = a.validateAudio(file, track, "lossless"); err == nil || !strings.Contains(err.Error(), "expected 121.000s, measured 117.144s") {
 		t.Fatalf("unverified discrepancy accepted or diagnostics missing: %v", err)
