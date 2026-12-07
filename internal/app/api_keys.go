@@ -260,7 +260,9 @@ func (a *App) apiKeyBearer(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/v2/requests" && r.Method == "POST":
 		required = "requests:create"
 	case path == songReplacementPath && r.Method == "POST",
-		strings.HasPrefix(path, songReplacementPath+"/") && r.Method == "GET":
+		strings.HasPrefix(path, songReplacementPath+"/") && r.Method == "GET",
+		strings.HasPrefix(path, songReplacementPath+"/") && strings.HasSuffix(path, "/audio") && r.Method == "HEAD",
+		strings.HasPrefix(path, songReplacementPath+"/") && strings.HasSuffix(path, "/review") && (r.Method == "POST" || r.Method == "DELETE"):
 		required = "song-replacement:write"
 	case path == "/api/v2/deletion-requests" && r.Method == "POST":
 		required = "deletion:request"

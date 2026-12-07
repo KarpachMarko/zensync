@@ -356,6 +356,16 @@ func (a *App) metadataJobRoutes(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "The failed operation is unreadable")
 			return
 		}
+		if len(changes) == 1 && changes[0].Replacement != nil && changes[0].Replacement.Review != nil {
+			switch changes[0].Replacement.Review.Choice {
+			case "":
+				fail(w, 409, errReplacementReview.Error())
+				return
+			case "discarded":
+				fail(w, 409, "This recording review was discarded")
+				return
+			}
+		}
 		if e = metadataQueueConflict(tx, changes, in.ID); e != nil {
 			fail(w, 409, e.Error())
 			return
@@ -443,10 +453,17 @@ func (a *App) runMetadata(ctx context.Context) {
 		}
 		logger.Info("Metadata song update started", "song_id", change.Song.ID, "kind", change.MergeKind, "artist_before", change.Song.Artist, "artist_after", change.Edit.Artist, "album_artist_before", change.Song.AlbumArtist, "album_artist_after", change.Edit.AlbumArtist)
 		if change.Replacement != nil && change.Replacement.ProviderTarget != "" {
-			e = a.prepareProviderReplacement(ctx, jid, &change)
-			if e == nil {
+			e = a.prepareProviderReplacement(ctx, c, jid, &change)
+			if e == nil || errors.Is(e, errReplacementReview) {
 				changes[done] = change
-				_, e = a.DB.Exec("UPDATE metadata_jobs SET changes=? WHERE id=?", mustJSON(changes), jid)
+				if _, err := a.DB.Exec("UPDATE metadata_jobs SET changes=? WHERE id=?", mustJSON(changes), jid); err != nil {
+					e = err
+				}
+			}
+			if errors.Is(e, errReplacementReview) {
+				logger.Info("Replacement needs artist tag review", "song_id", change.Song.ID,
+					"artist_selected", change.Replacement.Track.Artist.Name,
+					"artist_downloaded", change.Replacement.Review.Downloaded.Artist)
 			}
 		}
 		if e == nil && change.Consolidation != nil {
@@ -457,6 +474,12 @@ func (a *App) runMetadata(ctx context.Context) {
 		}
 		if e == nil && change.Consolidation != nil {
 			e = a.finishSongConsolidation(ctx, jid, change)
+		}
+		if e == nil && usesDownloadedReplacementMetadata(change) {
+			_, e = a.DB.Exec("DELETE FROM metadata_edits WHERE song_id=?", change.Song.ID)
+		}
+		if errors.Is(e, errReplacementReview) {
+			break
 		}
 		if errors.Is(e, errCreditRepairDismissed) {
 			logger.Info("Metadata credit repair skipped; artist marked as indivisible", "song_id", change.Song.ID)
@@ -488,14 +511,18 @@ func (a *App) runMetadata(ctx context.Context) {
 		}
 	}
 	state, message := "completed", fmt.Sprintf("%d updated, %d skipped (existing metadata, no confident match, lookup failure or unsupported format); Navidrome scan requested.", len(changes)-skipped, skipped)
-	if e != nil {
+	if errors.Is(e, errReplacementReview) {
+		state, message = "failed", e.Error()
+	} else if e != nil {
 		state = "failed"
 		message = fmt.Sprintf("%d/%d songs updated: %s. Retry resumes remaining work and reconciles any prepared replacement.", done, len(changes), e.Error())
 	}
 	if _, err := a.DB.Exec("UPDATE metadata_jobs SET state=?,message=? WHERE id=?", state, message, jid); err != nil {
 		logger.Error("Metadata job completion persistence failed", "error", err)
 	}
-	if e != nil {
+	if errors.Is(e, errReplacementReview) {
+		logger.Info("Metadata job waiting for replacement review", "done", done)
+	} else if e != nil {
 		logger.Error("Metadata job failed", "done", done, "error", e)
 	} else {
 		_ = os.RemoveAll(filepath.Join(a.dataDir, "staging", jid))
@@ -552,6 +579,21 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 	}
 	if hash != before {
 		return errors.New("Source changed since this update was prepared")
+	}
+
+	downloadedMetadata := usesDownloadedReplacementMetadata(change)
+	keepReviewedOriginal := false
+	if input := change.Replacement; input != nil && input.Review != nil {
+		if before != input.Review.OriginalChecksum {
+			return errors.New("Original audio or tags changed after review; select the recording again")
+		}
+		keepReviewedOriginal = input.Review.Choice == "original"
+		if keepReviewedOriginal {
+			change.Edit = MetadataEdit{
+				Title: change.Song.Title, Artist: change.Song.Artist,
+				Album: change.Song.Album, AlbumArtist: change.Song.AlbumArtist,
+			}
+		}
 	}
 
 	ext := strings.ToLower(filepath.Ext(path))
@@ -652,7 +694,7 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 	if change.Edit.DiscNumber > 0 {
 		tags["disc"] = fmt.Sprint(change.Edit.DiscNumber)
 	}
-	if change.MergeKind == "credits" {
+	if change.MergeKind == "credits" || keepReviewedOriginal {
 		tags = map[string]string{}
 	}
 	if change.Edit.Lyrics != "" {
@@ -716,7 +758,11 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 	args = append(args, output)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	protectChild(cmd)
-	if change.MergeKind == "credits" {
+	if downloadedMetadata {
+		if err := copyReviewedRecording(audioPath, output); err != nil {
+			return err
+		}
+	} else if change.MergeKind == "credits" {
 		if err := prepareCreditRepairFile(path, output); err != nil {
 			return err
 		}
@@ -724,12 +770,12 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 		slog.Error("Metadata tag writer failed", "job_id", jid, "song_id", change.Song.ID, "error", err, "detail", string(output[:min(len(output), 2000)]))
 		return errors.New("Could not write audio tags; original file retained")
 	}
-	if change.MergeKind == "" || change.MergeKind == "song" {
+	if !downloadedMetadata && (change.MergeKind == "" || change.MergeKind == "song") {
 		if err := preserveEditedMetadata(ctx, &change, path, output); err != nil {
 			return err
 		}
 	}
-	if change.Edit.RemoveCover {
+	if !downloadedMetadata && change.Edit.RemoveCover {
 		if err := removeMetadataArtwork(ctx, output); err != nil {
 			return err
 		}
@@ -789,6 +835,10 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 	if e != nil {
 		return e
 	}
+	if downloadedMetadata && after != change.Replacement.Checksum {
+		return errors.New("Downloaded recording changed after review; select it again")
+	}
+
 	if _, e = a.DB.Exec("INSERT INTO metadata_files(job_id,song_id,file_path,before_hash,after_hash) VALUES(?,?,?,?,?) ON CONFLICT(job_id,song_id) DO UPDATE SET after_hash=excluded.after_hash", jid, change.Song.ID, rel, before, after); e != nil {
 		return e
 	}
@@ -827,7 +877,7 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 	if err := syncDir(filepath.Dir(path)); err != nil {
 		return err
 	}
-	{
+	if !downloadedMetadata {
 		change.Edit.RemoveCover = false
 		change.Edit.CoverUploadID = ""
 		var err error
