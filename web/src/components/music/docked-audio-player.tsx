@@ -6,7 +6,7 @@ type PlayerProps<T extends { duration: number }> = {
   preview: ReturnType<typeof useAudioPreview<T>>;
   caption: string;
   title: (track: T) => string;
-  artist: (track: T) => string;
+  artist: (track: T) => React.ReactNode;
   cover?: (track: T) => string | undefined;
   recordingKey: (track: T) => string;
   regionLabel?: string;

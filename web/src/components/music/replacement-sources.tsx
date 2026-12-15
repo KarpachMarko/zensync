@@ -1,3 +1,4 @@
+import { TrackArtists } from "@/components/music/track-artists";
 import { useQueries, useMutation } from "@tanstack/react-query";
 import { useAppForm } from "@/hooks/use-app-form";
 import type { useRecordingPreview } from "@/hooks/use-recording-preview";
@@ -16,7 +17,7 @@ export function ProviderRecordingDetails({ track, playback }: { track: Track; pl
   return <div className="flex min-w-0 flex-1 items-start gap-3">
     <RecordingCover url={track.album.cover_medium} />
     <div className="min-w-0 flex-1 break-words"><strong className="text-sm">{label(track)}</strong>
-      <p className="m-0 mt-1 text-xs text-muted-foreground">{track.artist.name} / {track.album.title} / {time(track.duration)} / {providerLabel(track.provider)}</p>
+      <p className="m-0 mt-1 text-xs text-muted-foreground"><TrackArtists track={track} /> / {track.album.title} / {time(track.duration)} / {providerLabel(track.provider)}</p>
       <RecordingTools track={track} playing={playback.playing && !!playback.active && recordingKey(playback.active) === trackTarget(track)} onPreview={playback.toggle} />
     </div>
   </div>;

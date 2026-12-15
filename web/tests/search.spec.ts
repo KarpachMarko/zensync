@@ -51,6 +51,7 @@ async function musicFixture(
               title_version: "",
               duration: 120,
               artist: { name: "Artist" },
+              contributors: [{ name: "Artist" }, { name: "Guest" }],
               album: { title: "Candidate album" },
             },
           ],
@@ -121,6 +122,7 @@ for (const directDelete of [true, false]) {
     await expect(
       candidates.getByText("Candidate album", { exact: true }),
     ).toBeVisible();
+    await expect(candidates.getByText("Artist, Guest", { exact: true })).toBeVisible();
     const before = searches.length;
     const toggles = page.getByRole("group", { name: "Result type" });
     await expect(

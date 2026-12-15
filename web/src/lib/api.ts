@@ -115,6 +115,7 @@ export function albumURL(album: Album) {
 }
 
 export type Track = {
+  contributors?: { name: string; role?: string }[] | null;
   provider?: "deezer" | "lossless" | "hitmo";
   source?: string;
   id: number;
