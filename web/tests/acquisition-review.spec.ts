@@ -80,14 +80,14 @@ for (const action of ["library", "deezer", "upload"] as const) {
         initialSearch = request.postDataJSON().query;
         return route.fulfill({ json: {
           library: [{ id: "library-song", title: "Make It Rain", artist: "Ed Sheeran", album: "Album", duration: 404 }],
-          deezer: [{ id: 43, title: "Make It Rain", title_version: "", artist: { name: "Ed Sheeran" }, album: { title: "Another release" }, duration: 404, link: "https://www.deezer.com/track/43" }],
+          deezer: [{ id: 43, title: "Make It Rain", title_version: "", artist: { name: "Ed Sheeran" }, contributors: [{ name: "Ed Sheeran" }], album: { title: "Another release" }, duration: 404, link: "https://www.deezer.com/track/43" }],
         } });
       }
       if (path.endsWith("/resolve")) {
         mutations.push({ path, body: request.postDataJSON() });
         data.source.requestId = ""; data.source.decision = ""; data.source.jobState = "";
         if (action === "library") data.source.serverId = "library-song";
-        else data.source.candidate = { id: 43, title: "Make It Rain", title_version: "", artist: { name: "Ed Sheeran" }, album: { title: "Another release" }, duration: 404, link: "https://www.deezer.com/track/43" };
+        else data.source.candidate = { id: 43, title: "Make It Rain", title_version: "", artist: { name: "Ed Sheeran" }, contributors: [{ name: "Ed Sheeran" }], album: { title: "Another release" }, duration: 404, link: "https://www.deezer.com/track/43" };
         if (action === "library") resolved = true;
         return route.fulfill({ json: { ok: true, source: data.source } });
       }

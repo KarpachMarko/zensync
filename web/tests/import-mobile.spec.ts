@@ -4,7 +4,7 @@ import type { Detail, Source } from "../src/lib/migration";
 for (const width of [320, 390, 768, 980, 1280]) {
   test(`import rows and recording review fit ${width}px without overlap`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
-    const recording = { id: 42, title: "A very long recording title with featured artists and additional version information", title_version: "", duration: 180, artist: { name: "Artist with a long collaboration credit" }, album: { title: "An album with a long name" }, preview: "https://cdnt-preview.dzcdn.net/mobile.wav" };
+    const recording = { id: 42, title: "A very long recording title with featured artists and additional version information", title_version: "", duration: 180, artist: { name: "Artist with a long collaboration credit" }, contributors: [{ name: "Artist with a long collaboration credit" }, { name: "Guest" }], album: { title: "An album with a long name" }, preview: "https://cdnt-preview.dzcdn.net/mobile.wav" };
     const wave = Buffer.alloc(44 + 8000 * 31 * 2);
     wave.write("RIFF"); wave.writeUInt32LE(wave.length - 8, 4); wave.write("WAVE", 8);
     wave.write("fmt ", 12); wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
