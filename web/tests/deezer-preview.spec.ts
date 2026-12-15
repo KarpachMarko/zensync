@@ -46,6 +46,10 @@ test("Deezer full-song streams play one at a time, seek past 30 seconds and stop
   await page.route("**/api/v2/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v2/providers/deezer/stream") return route.fallback();
+    if (path.endsWith("/search")) {
+      const target = new URL(route.request().url()).searchParams.get("q");
+      return route.fulfill({ json: target === "deezer:track:42" ? [{ ...first, contributors: [{ name: "Artist" }, { name: "Guest" }] }] : [] });
+    }
     if (path.endsWith("/setup")) return route.fulfill({ json: { required: false } });
     if (path.endsWith("/session")) return route.fulfill({ json: { csrf: "fixture", user: { id: "user", username: "user", role: "member", quality: ["128"] } } });
     if (path === "/api/v2/imports/migration") return route.fulfill({ json: detail });
@@ -59,6 +63,7 @@ test("Deezer full-song streams play one at a time, seek past 30 seconds and stop
   const firstRow = results.locator('[data-slot="list-row"]').filter({ hasText: "First recording" });
   const secondRow = results.locator('[data-slot="list-row"]').filter({ hasText: "Second recording" });
   await expect(firstRow.getByRole("button", { name: "Play stream of First recording", exact: true })).toBeEnabled();
+  await expect(firstRow).toContainText("Artist, Guest / Album");
   expect(mediaRequests).toBe(0);
   await expect(results.getByRole("button", { name: "Play stream of No clip recording", exact: true })).toBeEnabled();
   const link = firstRow.getByRole("link", { name: /Open First recording in Deezer/ });

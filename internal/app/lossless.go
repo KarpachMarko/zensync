@@ -128,9 +128,16 @@ func (a *App) acquireNative(ctx context.Context, job, target string, t Track, pr
 	}
 	for _, path := range existing {
 		actual, _, probeErr := a.nativeAudioQuality(path)
-		if probeErr == nil && nativeQualityAllowed(qualities, actual) && a.validateAudio(path, t, actual) == nil {
+		if probeErr != nil || !nativeQualityAllowed(qualities, actual) {
+			continue
+		}
+		validation := a.validateAudio(path, t, actual)
+		if validation == nil {
 			rel, e := a.finishAcquired(job, target, path, t, actual, sinks)
 			return rel, actual, e
+		}
+		if acceptsArtistReview(sinks, validation) {
+			return "", "", validation
 		}
 	}
 	a.jobState(job, "downloading", "Acquiring best available audio from "+providerName)

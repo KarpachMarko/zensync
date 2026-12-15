@@ -15,7 +15,7 @@ export function RecordingCover({ url, className = "size-11" }: { url?: string; c
 
 export function AudioPlayer<T extends { duration: number }>({ preview, caption, title, artist, cover, recordingKey }: {
   preview: ReturnType<typeof useAudioPreview<T>>; caption: string;
-  title: (track: T) => string; artist: (track: T) => string;
+  title: (track: T) => string; artist: (track: T) => React.ReactNode;
   cover?: (track: T) => string | undefined; recordingKey: (track: T) => string;
 }) {
   const track = preview.active;

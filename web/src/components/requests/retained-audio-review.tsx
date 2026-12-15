@@ -1,10 +1,10 @@
-import { PreviewPlayer } from "@/components/imports/preview-player";
+import { DockedAudioPlayer } from "@/components/music/docked-audio-player";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Text } from "@/components/typography";
 import { useApiQuery } from "@/hooks/use-api";
-import { useRecordingPreview } from "@/hooks/use-recording-preview";
-import { api, time, audioQualityLabel, type Track } from "@/lib/api";
+import { useAudioPreview } from "@/hooks/use-audio-preview";
+import { api, time, audioQualityLabel } from "@/lib/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -22,11 +22,17 @@ export function RetainedAudioReview({ path, onAccepted, disabled = false, onBusy
   });
   const client = useQueryClient();
   const [confirm, setConfirm] = useState<Candidate | null>(null);
-  const preview = useRecordingPreview({ maxDuration: Infinity, errorMessage: "Retained audio could not be played. Close and reopen review to refresh it.", resolveURL: (track) => {
-    if (!track.preview) return null;
-    const url = new URL(track.preview, window.location.origin);
-    return url.origin === window.location.origin && url.pathname === "/api/v2" + path + "/file" ? url.href : null;
-  } });
+  const preview = useAudioPreview<Candidate & { duration: number }>({
+    keyFor: candidate => candidate.checksum,
+    errorMessage: "Retained audio could not be played. Close and reopen review to refresh it.",
+    resolveURL: candidate => {
+      const url = new URL(`/api/v2${path}/file`, window.location.origin);
+      if (url.origin !== window.location.origin || url.pathname !== "/api/v2" + path + "/file") return null;
+      url.searchParams.set("quality", candidate.quality);
+      url.searchParams.set("checksum", candidate.checksum);
+      return url.href;
+    },
+  });
   const review = result.data;
   async function accept(candidate: Candidate) {
     await mutation.mutateAsync(candidate);
@@ -38,9 +44,7 @@ export function RetainedAudioReview({ path, onAccepted, disabled = false, onBusy
   }
   function play(candidate: Candidate) {
     if (!review) return;
-    const track: Track = { id: ["lossless", "320", "128"].indexOf(candidate.quality), title: review.title, title_version: "", link: "", artist: { name: review.artist }, album: { title: "Downloaded recording" }, duration: candidate.measured,
-      preview: `/api/v2${path}/file?quality=${encodeURIComponent(candidate.quality)}&checksum=${encodeURIComponent(candidate.checksum)}` };
-    preview.toggle(track);
+    preview.toggle({ ...candidate, duration: candidate.measured });
   }
   if (result.error) return <Text role="alert" className="m-0 text-xs">{result.error.message}</Text>;
   if (!review) return <Text role="status" className="m-0 text-xs">Checking download details…</Text>;
@@ -59,7 +63,8 @@ export function RetainedAudioReview({ path, onAccepted, disabled = false, onBusy
             <Button variant="outline" onClick={() => play(candidate)}>Listen to downloaded file</Button>
             <Button variant="outline" disabled={disabled || !review.canAccept || mutation.isPending} onClick={() => setConfirm(candidate)}>Accept duration difference</Button>
           </div>)}
-          <PreviewPlayer preview={preview} caption="Downloaded file" />
+          <DockedAudioPlayer preview={preview} caption="Downloaded file"
+            title={() => review.title} artist={() => review.artist} recordingKey={candidate => candidate.checksum} />
           {preview.error && <Text role="alert">{preview.error}</Text>}
           {confirm && <div className="rounded-md border border-primary p-3 text-sm">
             <p className="m-0 mb-3">Accept the {time(confirm.measured)} {audioQualityLabel(confirm.quality)} file instead of the catalog's {time(confirm.expected)} recording?</p>

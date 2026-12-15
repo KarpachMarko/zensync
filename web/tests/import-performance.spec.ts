@@ -4,7 +4,7 @@ import type { Track } from "../src/lib/api";
 
 test("3,000-song imports resolve and close without waiting for full-list refreshes", async ({ page }) => {
   await page.clock.install();
-  const recording: Track = { id: 42, title: "Recording", title_version: "", duration: 180, artist: { name: "Artist" }, album: { title: "Album" }, link: "https://www.deezer.com/track/42" };
+  const recording: Track = { id: 42, title: "Recording", title_version: "", duration: 180, artist: { name: "Artist" }, contributors: [{ name: "Artist" }], album: { title: "Album" }, link: "https://www.deezer.com/track/42" };
   const songs: Source[] = Array.from({ length: 3000 }, (_, index) => ({
     id: "song-" + index, metadata: { title: "Song " + index.toString().padStart(4,"0"), artist: "Artist", album: "Album", duration: 180, favorite: false, missing: false },
     serverId: "", candidate: index === 1 ? recording : null, matchState: "unresolved", deferred: false, favoriteState: "", requestId: "", decision: "", jobState: "",

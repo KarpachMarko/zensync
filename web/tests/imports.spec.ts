@@ -28,6 +28,7 @@ const recording = {
   title_version: "",
   duration: 180,
   artist: { name: "Artist" },
+  contributors: [{ name: "Artist" }],
   album: { title: "Album" },
 };
 

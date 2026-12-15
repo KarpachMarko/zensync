@@ -1,3 +1,4 @@
+import { TrackArtists } from "@/components/music/track-artists";
 import { AutoLoadMore } from "@/components/auto-load-more";
 import { MetadataJobs } from "@/components/music/metadata-jobs";
 import { RecordingTools } from "@/components/imports/recording-tools";
@@ -340,7 +341,7 @@ export function Search({
                     <div>
                       <strong>{label(t)}</strong>
                       <Caption>
-                        {t.artist.name} / {t.album.title} / {time(t.duration)} /{" "}
+                        <TrackArtists track={t} /> / {t.album.title} / {time(t.duration)} /{" "}
                         {providerLabel(t.provider)}
                       </Caption>
                       <RecordingTools

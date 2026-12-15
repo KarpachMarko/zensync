@@ -17,13 +17,14 @@ import (
 )
 
 type recordingReplacement struct {
-	AllowFormatChange bool   `json:"allowFormatChange"`
-	ProviderTarget    string `json:"providerTarget,omitempty"`
-	Track             Track  `json:"track,omitempty"`
-	Quality           string `json:"quality,omitempty"`
-	InputPath         string `json:"inputPath,omitempty"`
-	Checksum          string `json:"checksum,omitempty"`
-	UploadID          string `json:"uploadId,omitempty"`
+	AllowFormatChange bool               `json:"allowFormatChange"`
+	ProviderTarget    string             `json:"providerTarget,omitempty"`
+	Track             Track              `json:"track,omitempty"`
+	Quality           string             `json:"quality,omitempty"`
+	InputPath         string             `json:"inputPath,omitempty"`
+	Checksum          string             `json:"checksum,omitempty"`
+	UploadID          string             `json:"uploadId,omitempty"`
+	Review            *replacementReview `json:"review,omitempty"`
 }
 
 func libraryReplacement(kind string, allow bool) *recordingReplacement {
@@ -115,8 +116,19 @@ func (a *App) queueExternalReplacement(w http.ResponseWriter, r *http.Request, u
 	}
 	send(w, 202, map[string]any{"id": jid, "songs": 1})
 }
-func (a *App) prepareProviderReplacement(ctx context.Context, jid string, change *metadataChange) error {
+func (a *App) prepareProviderReplacement(ctx context.Context, c Credentials, jid string, change *metadataChange) error {
 	input := change.Replacement
+	if input.Review != nil {
+		switch input.Review.Choice {
+		case "":
+			return errReplacementReview
+		case "original", "downloaded":
+		default:
+			return errors.New("Replacement review is no longer available")
+		}
+		_, err := a.replacementInputPath(input)
+		return err
+	}
 	if input.InputPath != "" {
 		if _, err := a.replacementInputPath(input); err == nil {
 			return nil
@@ -125,7 +137,7 @@ func (a *App) prepareProviderReplacement(ctx context.Context, jid string, change
 		// an interrupted transfer was lost. Never reuse changed bytes.
 		input.InputPath, input.Checksum = "", ""
 	}
-	sink := func(path string, _ Track, _ string) (string, error) {
+	save := func(path string, _ Track, _ string) (string, error) {
 		file, err := os.Open(path)
 		if err != nil {
 			return "", err
@@ -146,6 +158,11 @@ func (a *App) prepareProviderReplacement(ctx context.Context, jid string, change
 		input.Checksum = checksum
 		return path, nil
 	}
+	var scoped int
+	if err := a.DB.QueryRowContext(ctx, "SELECT count(*) FROM song_replacement_receipts WHERE job_id=?", jid).Scan(&scoped); err != nil {
+		return err
+	}
+	sink := acquiredAudioSink{save: save, allowArtistReview: scoped > 0}
 	var err error
 	switch input.Track.Provider {
 	case "", "deezer":
@@ -175,7 +192,24 @@ func (a *App) prepareProviderReplacement(ctx context.Context, jid string, change
 	default:
 		return errors.New("Unknown replacement provider")
 	}
-	return err
+	var mismatch *replacementArtistMismatch
+	if !sink.allowArtistReview || !errors.As(err, &mismatch) {
+		return err
+	}
+	original, checksum, probeErr := a.originalReplacementMetadata(ctx, c, change.Song)
+	if probeErr != nil {
+		return probeErr
+	}
+	if _, stageErr := save(mismatch.path, input.Track, input.Quality); stageErr != nil {
+		return stageErr
+	}
+	if input.Checksum != mismatch.checksum {
+		return errors.New("Downloaded audio changed during validation; select the recording again")
+	}
+	input.Review = &replacementReview{
+		Original: original, Downloaded: mismatch.downloaded, OriginalChecksum: checksum,
+	}
+	return errReplacementReview
 }
 
 // Publish a format change without overwriting another library file. The new
