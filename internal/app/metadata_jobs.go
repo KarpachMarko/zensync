@@ -374,6 +374,10 @@ func (a *App) metadataJobRoutes(w http.ResponseWriter, r *http.Request) {
 			a.internal(w, e)
 			return
 		}
+		if _, e = tx.Exec("UPDATE replacement_references SET scan_started=0 WHERE job_id=?", in.ID); e != nil {
+			a.internal(w, e)
+			return
+		}
 		if e = tx.Commit(); e != nil {
 			a.internal(w, e)
 			return
@@ -495,10 +499,7 @@ func (a *App) runMetadata(ctx context.Context) {
 		}
 	}
 	if e == nil {
-		e = a.scanMetadataChanges(ctx, c, jid)
-		if e == nil {
-			logger.Info("Metadata incremental scan requested")
-		}
+		e = a.scanAndRestoreReferences(ctx, c, jid, changes)
 	}
 	if errors.Is(e, errMetadataScanBusy) {
 		_, _ = a.DB.Exec("UPDATE metadata_jobs SET state='queued',message=? WHERE id=?", e.Error(), jid)
@@ -519,6 +520,12 @@ func (a *App) runMetadata(ctx context.Context) {
 	}
 	if _, err := a.DB.Exec("UPDATE metadata_jobs SET state=?,message=? WHERE id=?", state, message, jid); err != nil {
 		logger.Error("Metadata job completion persistence failed", "error", err)
+		return
+	}
+	if state == "completed" && len(changes) == 1 && changes[0].Replacement != nil {
+		if _, err := a.DB.Exec("DELETE FROM replacement_references WHERE job_id=?", jid); err != nil {
+			logger.Warn("Could not clear verified replacement references", "error", err)
+		}
 	}
 	if errors.Is(e, errReplacementReview) {
 		logger.Info("Metadata job waiting for replacement review", "done", done)
@@ -527,7 +534,7 @@ func (a *App) runMetadata(ctx context.Context) {
 	} else {
 		_ = os.RemoveAll(filepath.Join(a.dataDir, "staging", jid))
 		cleanInputs = true
-		logger.Info("Metadata job completed; Navidrome scan pending", "done", done)
+		logger.Info("Metadata job completed", "done", done)
 	}
 	a.navIndexMu.Lock()
 	clear(a.navIndexes)
@@ -868,6 +875,9 @@ func (a *App) publishMetadata(ctx context.Context, c Credentials, jid string, ch
 	}
 	if formatChange {
 		newRel := strings.TrimSuffix(rel, filepath.Ext(rel)) + outputExt
+		if e = a.snapshotReplacementReferences(ctx, c, jid, change.Song.ID); e != nil {
+			return e
+		}
 		if e = a.publishFormatChange(jid, change.Song.ID, rel, newRel, output); e != nil {
 			return e
 		}

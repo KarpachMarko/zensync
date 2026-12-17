@@ -46,26 +46,12 @@ func (a *App) replaceDeletionPlaylists(ctx context.Context, rid, source, sourceP
 	if err != nil || rel == sourcePath {
 		return errors.New("Kept song file is unavailable or aliases the duplicate; no file removed")
 	}
-	keys := []string{"navidrome"}
-	rows, err := a.DB.Query("SELECT name FROM secrets WHERE name LIKE 'navidrome:%' ORDER BY name")
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var key string
-		if err = rows.Scan(&key); err != nil {
-			rows.Close()
-			return err
-		}
-		keys = append(keys, key)
-	}
-	err = rows.Err()
-	rows.Close()
+	keys, err := a.playlistAccountKeys()
 	if err != nil {
 		return err
 	}
 	// Do not silently forget a journal if its linked account was removed after a partial write.
-	rows, err = a.DB.Query("SELECT DISTINCT account_key FROM deletion_playlist_updates WHERE request_id=?", rid)
+	rows, err := a.DB.Query("SELECT DISTINCT account_key FROM deletion_playlist_updates WHERE request_id=?", rid)
 	if err != nil {
 		return err
 	}
@@ -178,4 +164,26 @@ func (a *App) replaceDeletionPlaylists(ctx context.Context, rid, source, sourceP
 		return errors.New("Kept file changed or disappeared; no duplicate file removed")
 	}
 	return nil
+}
+
+func (a *App) playlistAccountKeys() ([]string, error) {
+	keys := []string{"navidrome"}
+	rows, err := a.DB.Query("SELECT name FROM secrets WHERE name LIKE 'navidrome:%' ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var key string
+		if err = rows.Scan(&key); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
