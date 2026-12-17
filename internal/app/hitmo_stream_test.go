@@ -124,6 +124,9 @@ func TestHitmoStreamSelectsAudioAndSupportsDeliveryPaths(t *testing.T) {
 	}{
 		{"low quality", lowPath, "https://cdn13.deliciousoranges.com/s1" + lowPath, "/s1" + lowPath, false},
 		{"observed s2 cut redirect", lowPath, "https://cdn5.deliciousoranges.com/s2" + lowPath, "/s2" + lowPath, false},
+		{"reported s3 cut redirect", lowPath, "https://cdn5.deliciousoranges.com/s3" + lowPath, "/s3" + lowPath, false},
+		{"s3 redirect changes the recording", lowPath, "https://cdn5.deliciousoranges.com/s3/get/cuts/other.mp3", "", true},
+		{"s3 redirect changes the host", lowPath, "https://other.example/s3" + lowPath, "", true},
 		{"s2 redirect changes the recording", lowPath, "https://cdn5.deliciousoranges.com/s2/get/cuts/other.mp3", "", true},
 		{"s2 redirect changes the host", lowPath, "https://other.example/s2" + lowPath, "", true},
 		{"reported delivery host", "/get/music/20260506/Artist_-_Song_42.mp3", "https://s3.deliciouspeaches.com/get/music/20260506/Artist_-_Song_42.mp3", "/get/music/20260506/Artist_-_Song_42.mp3", false},

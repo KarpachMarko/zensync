@@ -23,6 +23,8 @@ type preserveFixture struct {
 	mutateBeforeWrite bool
 	reads             map[string]int
 	path              string
+	scanning          bool
+	scans             int
 }
 
 func newPreserveFixture(t *testing.T) *preserveFixture {
@@ -80,11 +82,25 @@ func newPreserveFixture(t *testing.T) *preserveFixture {
 				return
 			}
 			out["playlist"] = RemotePlaylist{ID: id, Owner: user}
+		case "star":
+			s := songs[id]
+			s.Starred = "2026-12-17T00:00:00Z"
+			songs[id] = s
+		case "setRating":
+			s := songs[id]
+			if r.Form.Get("rating") != "4" {
+				t.Error("incorrect rating")
+			}
+			s.UserRating = 4
+			songs[id] = s
+		case "search3":
+			out["searchResult3"] = map[string]any{"song": []Song{songs["one"], songs["two"], songs["new"]}}
 		case "getScanStatus":
-			out["scanStatus"] = map[string]any{"scanning": false}
+			out["scanStatus"] = map[string]any{"scanning": f.scanning}
 		case "getMusicFolders":
 			out["musicFolders"] = map[string]any{"musicFolder": []map[string]any{{"id": "1"}}}
 		case "startScan":
+			f.scans++
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
 		}

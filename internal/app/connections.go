@@ -135,6 +135,7 @@ type Song struct {
 	Duration     float64        `json:"duration"`
 	Path         string         `json:"path"`
 	Starred      string         `json:"starred"`
+	UserRating   int            `json:"userRating,omitempty"`
 	ContentType  string         `json:"contentType"`
 	BitRate      int            `json:"bitRate"`
 	Size         int64          `json:"size"`

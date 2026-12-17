@@ -239,3 +239,9 @@ CREATE TABLE IF NOT EXISTS metadata_format_changes (
  PRIMARY KEY(job_id,song_id)
 );
 INSERT OR IGNORE INTO schema_version VALUES(12);
+
+CREATE TABLE IF NOT EXISTS replacement_references (
+ job_id TEXT PRIMARY KEY REFERENCES metadata_jobs(id) ON DELETE CASCADE,
+ accounts TEXT NOT NULL, scan_started INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO schema_version VALUES(13);
