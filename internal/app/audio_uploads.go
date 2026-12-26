@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -186,6 +187,16 @@ func (a *App) uploadedCover(w http.ResponseWriter, r *http.Request, u User) {
 	http.ServeFile(w, r, filepath.Join(a.dataDir, "covers", digest(target)+".jpg"))
 }
 
+// Only returned after the prepared audio passes a complete decode.
+type uploadMetadataMismatch struct {
+	measured    Track
+	differences []string
+}
+
+func (m *uploadMetadataMismatch) Error() string {
+	return "Preparing the audio changed its " + strings.Join(m.differences, ", ") + "."
+}
+
 func (a *App) validateUploadedAudio(path string, track Track, format string) error {
 	p, err := a.probeUpload(path, format)
 	if err != nil {
@@ -193,15 +204,33 @@ func (a *App) validateUploadedAudio(path string, track Track, format string) err
 	}
 	duration, _ := strconv.ParseFloat(p.Format.Duration, 64)
 	tags := uploadTags(p)
-	if math.Abs(duration-track.Duration) > 3 || normalized(tags["title"]) != normalized(track.Title) || normalized(tags["artist"]) != normalized(track.Artist.Name) || normalized(tags["album"]) != normalized(track.Album.Title) {
-		return errors.New("Uploaded audio no longer matches its verified metadata")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-xerror", "-protocol_whitelist", "file,pipe", "-f", format, "-i", path, "-map", "0:a:0", "-f", "null", "-")
 	protectChild(command)
 	if command.Run() != nil {
 		return errors.New("Full audio decoding failed; upload a complete audio file")
+	}
+	mismatch := &uploadMetadataMismatch{measured: track}
+	if math.Abs(duration-track.Duration) > 3 {
+		mismatch.differences = append(mismatch.differences, fmt.Sprintf("duration (%.1f s to %.1f s)", track.Duration, duration))
+	}
+	mismatch.measured.Duration = duration
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"title", &mismatch.measured.Title}, {"artist", &mismatch.measured.Artist.Name}, {"album", &mismatch.measured.Album.Title}} {
+		actual := tags[field.name]
+		if len(actual) > 300 {
+			return errors.New("Audio tags exceed 300 characters")
+		}
+		if normalized(actual) != normalized(*field.value) {
+			mismatch.differences = append(mismatch.differences, field.name)
+			*field.value = actual
+		}
+	}
+	if len(mismatch.differences) > 0 {
+		return mismatch
 	}
 	return nil
 }

@@ -11,7 +11,7 @@ import { Text } from "@/components/typography";
 import { Button } from "@/components/ui/button";
 import { RecordingCover } from "./audio-player";
 
-export type ExternalReplacement = { type: "provider"; track: Track } | { type: "upload"; id: string; song: LibrarySong };
+export type ExternalReplacement = { type: "provider"; track: Track } | { type: "upload"; id: string; warning?: string; song: LibrarySong };
 export type ReplacementPlayback = ReturnType<typeof useRecordingPreview<Recording>>;
 export function ProviderRecordingDetails({ track, playback }: { track: Track; playback: ReplacementPlayback }) {
   return <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -48,9 +48,9 @@ export function ProviderReplacements({ query, selected, busy, playback, onSelect
 }
 export function ReplacementUpload({ source, busy, onBusyChange, onSelect }: { source: string; busy: boolean; onBusyChange: (busy: boolean) => void; onSelect: (value: ExternalReplacement) => void }) {
   const upload = useMutation({ mutationFn: async (file: File) => {
-    const { id } = await uploadAudioFile(`/metadata/replacement-upload?source=${encodeURIComponent(source)}`, file, requestKey());
+    const { id, warning } = await uploadAudioFile(`/metadata/replacement-upload?source=${encodeURIComponent(source)}`, file, requestKey());
     const result = await api<{ id: string; track: Track; format: string; cover?: boolean }>(`/metadata/replacement-inputs/${encodeURIComponent(id)}`);
-    return { type: "upload" as const, id, song: { id: `upload:${id}`, title: label(result.track), artist: result.track.artist.name, album: result.track.album.title, duration: result.track.duration, suffix: result.format, ...(result.cover ? { coverArt: `upload:${id}` } : {}) } };
+    return { type: "upload" as const, id, warning, song: { id: `upload:${id}`, title: label(result.track), artist: result.track.artist.name, album: result.track.album.title, duration: result.track.duration, suffix: result.format, ...(result.cover ? { coverArt: `upload:${id}` } : {}) } };
   } });
   const form = useAppForm({ defaultValues: { file: null as File | null }, validators: { onSubmit: audioUploadSchema },
     onSubmit: async ({ value }) => {

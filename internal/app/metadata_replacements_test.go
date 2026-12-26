@@ -185,3 +185,31 @@ func TestFormatChangeRecoversAfterNewFilePublished(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadedReplacementCanReviewCorrectedDuration(t *testing.T) {
+	a, admin, _ := metadataLibraryFixture(t)
+	data := nativeFixtureAudio(t, "libmp3lame", "128k", ".mp3")
+	// Simulate an inaccurate input duration estimate. Probe the remuxed MP3 normally.
+	a.ffprobePath = filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(a.ffprobePath, []byte(`#!/bin/sh
+case "$*" in
+  */input.mp3) echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"120"}}' ;;
+  *) exec ffprobe "$@" ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	response := uploadAudioForTest(admin, "/api/v2/metadata/replacement-upload?source=two", "song.mp3", "upload-review", data)
+	expect(t, response, 201)
+	var result struct{ ID, Warning string }
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || !strings.Contains(result.Warning, "duration (120.0 s to") {
+		t.Fatal(response.Body.String(), err)
+	}
+	review := admin.call("GET", "/api/v2/metadata/replacement-inputs/"+result.ID, "", "")
+	expect(t, review, 200)
+	var staged struct{ Track Track }
+	if err := json.Unmarshal(review.Body.Bytes(), &staged); err != nil || staged.Track.Duration <= 0 || staged.Track.Duration >= 117 {
+		t.Fatal(review.Body.String(), err)
+	}
+	expect(t, admin.call("POST", "/api/v2/metadata/merge", mustJSON(map[string]any{"kind": "song", "source": "two", "uploadId": result.ID, "allowFormatChange": true}), ""), 202)
+}

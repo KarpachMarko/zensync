@@ -21,7 +21,7 @@ async function fixture(page: Page, admin = true) {
     if (path.endsWith("/setup")) return route.fulfill({ json: { required: false } });
     if (path.endsWith("/session")) return route.fulfill({ json: { csrf: "fixture", user: { id: "user", username: "user", role: admin ? "admin" : "member", quality: ["128"] } } });
     if (path === "/api/v2/search") return route.fulfill({ json: [{ id: url.searchParams.get("provider") === "lossless" ? 2 : 1, provider: url.searchParams.get("provider"), source: "fixture", title: "Provider song", title_version: "", artist: { name: "Provider artist" }, album: { id: 1, title: "Provider album", cover_medium: "" }, duration: 90 }] });
-    if (path === "/api/v2/metadata/replacement-upload") return route.fulfill({ status: 201, json: { id: "upload-fixture" } });
+    if (path === "/api/v2/metadata/replacement-upload") return route.fulfill({ status: 201, json: { id: "upload-fixture", warning: "Preparing the audio changed its duration (95.0 s to 90.0 s)." } });
     if (path === "/api/v2/metadata/replacement-inputs/upload-fixture") return route.fulfill({ json: { id: "upload-fixture", format: "mp3", track: { id: 0, title: "Uploaded recording", artist: { name: "Upload artist" }, album: { title: "Upload album" }, duration: 90 } } });
     if (/\/providers\/[^/]+\/stream$/.test(path) || path.endsWith("/upload-fixture/audio")) return route.fulfill({ contentType: "audio/wav", body: audio() });
     if (path === "/api/v2/metadata/jobs") return route.fulfill({ json: [] });
@@ -164,6 +164,7 @@ for (const origin of ["provider", "upload"] as const) test(`${origin} recordings
     await expect(selected).toContainText("Upload artist / Upload album / 1:30");
     await selected.getByRole("button", { name: "Play library recording: Uploaded recording", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText("MP3");
+    await expect(dialog.getByRole("alert")).toContainText("duration (95.0 s to 90.0 s)");
   }
   await expect.poll(() => dialog.locator("audio").evaluate((node: HTMLAudioElement) => node.paused)).toBe(false);
   expect(merges).toHaveLength(0);

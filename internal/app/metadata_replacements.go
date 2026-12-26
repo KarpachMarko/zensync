@@ -381,7 +381,13 @@ func (a *App) replacementUpload(w http.ResponseWriter, r *http.Request, u User) 
 		return
 	}
 	track, err := a.prepareAudioUpload(r.Context(), rawPath, output, format, apple.Song{Title: current.Song.Title, Artist: current.Song.Artist, Album: current.Song.Album})
-	if err != nil {
+	result := map[string]string{"id": uid}
+	var mismatch *uploadMetadataMismatch
+	if errors.As(err, &mismatch) {
+		// Replacements retain the library tags. Review the decoded copy before merging.
+		track = mismatch.measured
+		result["warning"] = mismatch.Error()
+	} else if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -410,7 +416,7 @@ func (a *App) replacementUpload(w http.ResponseWriter, r *http.Request, u User) 
 	}
 	_ = os.Remove(rawPath)
 	keep = true
-	send(w, 201, map[string]string{"id": uid})
+	send(w, 201, result)
 }
 func (a *App) replacementInput(w http.ResponseWriter, r *http.Request, u User, uid, action string) {
 	var file, raw, checksum string
