@@ -91,7 +91,8 @@ func (p hitmoProvider) fetch(ctx context.Context, path, byteRange string, stream
 		original := via[0].URL.Path
 		oranges := strings.HasSuffix(u.Host, ".deliciousoranges.com")
 		alternatePath := oranges && (music || (streaming && cut)) && (u.Path == "/s2"+original || u.Path == "/s3"+original)
-		if u.Path != original && u.Path != "/s1"+original && !alternatePath {
+		s4Cut := oranges && streaming && cut && u.Path == "/s4"+original
+		if u.Path != original && u.Path != "/s1"+original && !alternatePath && !s4Cut {
 			return errors.New("Untrusted Hitmo redirect")
 		}
 		next.Header.Del("Cookie")
