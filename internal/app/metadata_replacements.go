@@ -380,7 +380,7 @@ func (a *App) replacementUpload(w http.ResponseWriter, r *http.Request, u User) 
 		fail(w, 413, "Audio exceeds 1 GiB or could not be read")
 		return
 	}
-	track, err := a.prepareAudioUpload(r.Context(), rawPath, output, format, apple.Song{Title: current.Song.Title, Artist: current.Song.Artist, Album: current.Song.Album})
+	track, err := a.prepareAudioUpload(r.Context(), rawPath, output, format, apple.Song{Title: current.Song.Title, Artist: current.Song.Artist, Album: current.Song.Album}, true)
 	result := map[string]string{"id": uid}
 	var mismatch *uploadMetadataMismatch
 	if errors.As(err, &mismatch) {

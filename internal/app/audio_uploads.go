@@ -50,6 +50,22 @@ func (output *uploadProbeOutput) Write(data []byte) (int, error) {
 }
 
 func (a *App) probeUpload(path, format string) (probe, error) {
+	p, err := a.probeAudioStream(path, format)
+	if err == nil && uploadDuration(p) == 0 {
+		return p, errors.New("File has no valid audio duration")
+	}
+	return p, err
+}
+
+func uploadDuration(p probe) float64 {
+	d, err := strconv.ParseFloat(p.Format.Duration, 64)
+	if err != nil || d <= 0 || math.IsNaN(d) || math.IsInf(d, 0) {
+		return 0
+	}
+	return d
+}
+
+func (a *App) probeAudioStream(path, format string) (probe, error) {
 	var p probe
 	switch format {
 	case "flac", "mp3", "mov", "ogg", "wav", "aiff":
@@ -69,17 +85,12 @@ func (a *App) probeUpload(path, format string) (probe, error) {
 	if command.Run() != nil || json.Unmarshal(output.Bytes(), &p) != nil {
 		return p, errors.New("Cannot read this audio file")
 	}
-	valid := false
 	for _, stream := range p.Streams {
 		if stream.Type == "audio" {
-			valid = true
+			return p, nil
 		}
 	}
-	duration, _ := strconv.ParseFloat(p.Format.Duration, 64)
-	if !valid || duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
-		return p, errors.New("File has no valid audio duration")
-	}
-	return p, nil
+	return p, errors.New("File contains no audio stream")
 }
 
 func uploadTags(p probe) map[string]string {
@@ -98,9 +109,13 @@ func uploadTags(p probe) map[string]string {
 	return tags
 }
 
-func (a *App) prepareAudioUpload(ctx context.Context, input, output, format string, source apple.Song) (Track, error) {
+func (a *App) prepareAudioUpload(ctx context.Context, input, output, format string, source apple.Song, manualReplacement bool) (Track, error) {
 	var track Track
-	p, err := a.probeUpload(input, format)
+	probeFile := a.probeUpload
+	if manualReplacement {
+		probeFile = a.probeAudioStream
+	}
+	p, err := probeFile(input, format)
 	if err != nil {
 		return track, err
 	}
@@ -116,7 +131,7 @@ func (a *App) prepareAudioUpload(ctx context.Context, input, output, format stri
 	track.Title = fallback(tags["title"], source.Title, "Untitled")
 	track.Artist.Name = fallback(tags["artist"], source.Artist, "Unknown artist")
 	track.Album.Title = fallback(tags["album"], source.Album, "Unknown album")
-	track.Duration, _ = strconv.ParseFloat(p.Format.Duration, 64)
+	track.Duration = uploadDuration(p)
 	if len(track.Title) > 300 || len(track.Artist.Name) > 300 || len(track.Album.Title) > 300 {
 		return track, errors.New("Audio tags exceed 300 characters")
 	}
@@ -140,6 +155,9 @@ func (a *App) prepareAudioUpload(ctx context.Context, input, output, format stri
 	}
 	if cover >= 0 && (format == "mp3" || format == "flac") {
 		a.extractUploadedCover(runCtx, output, format)
+	}
+	if manualReplacement {
+		return track, a.reviewReplacementAudio(runCtx, output, track, format)
 	}
 	return track, a.validateUploadedAudio(output, track, format)
 }
@@ -187,14 +205,46 @@ func (a *App) uploadedCover(w http.ResponseWriter, r *http.Request, u User) {
 	http.ServeFile(w, r, filepath.Join(a.dataDir, "covers", digest(target)+".jpg"))
 }
 
-// Only returned after the prepared audio passes a complete decode.
+// Count decoded samples without storing PCM or modifying the staged file.
+type decodedByteCount int64
+
+func (n *decodedByteCount) Write(b []byte) (int, error) {
+	*n += decodedByteCount(len(b))
+	return len(b), nil
+}
+
+func (a *App) reviewReplacementAudio(ctx context.Context, path string, track Track, format string) error {
+	p, err := a.probeAudioStream(path, format)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-f", format, "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1")
+	protectChild(cmd)
+	var samples, diagnostics decodedByteCount
+	cmd.Stdout, cmd.Stderr = &samples, &diagnostics
+	if cmd.Run() != nil || samples == 0 {
+		return errors.New("Could not decode playable audio from this file")
+	}
+	duration := float64(samples) / (8000 * 2)
+	var warnings []string
+	if diagnostics > 0 {
+		warnings = append(warnings, "Some audio could not be decoded. Playback may skip.")
+	}
+	if track.Duration == 0 || uploadDuration(p) == 0 {
+		warnings = append(warnings, fmt.Sprintf("Duration metadata was missing or invalid. Measured %.1f seconds of playback.", duration))
+	} else if math.Abs(uploadDuration(p)-duration) > 3 && math.Abs(track.Duration-duration) <= 3 {
+		warnings = append(warnings, fmt.Sprintf("The prepared file reports %.1f seconds but plays for %.1f seconds.", uploadDuration(p), duration))
+	}
+	return compareUploadMetadata(track, uploadTags(p), duration, warnings)
+}
+
 type uploadMetadataMismatch struct {
-	measured    Track
-	differences []string
+	measured Track
+	warnings []string
 }
 
 func (m *uploadMetadataMismatch) Error() string {
-	return "Preparing the audio changed its " + strings.Join(m.differences, ", ") + "."
+	return strings.Join(m.warnings, " ")
 }
 
 func (a *App) validateUploadedAudio(path string, track Track, format string) error {
@@ -211,9 +261,14 @@ func (a *App) validateUploadedAudio(path string, track Track, format string) err
 	if command.Run() != nil {
 		return errors.New("Full audio decoding failed; upload a complete audio file")
 	}
-	mismatch := &uploadMetadataMismatch{measured: track}
-	if math.Abs(duration-track.Duration) > 3 {
-		mismatch.differences = append(mismatch.differences, fmt.Sprintf("duration (%.1f s to %.1f s)", track.Duration, duration))
+	return compareUploadMetadata(track, tags, duration, nil)
+}
+
+func compareUploadMetadata(track Track, tags map[string]string, duration float64, warnings []string) error {
+	mismatch := &uploadMetadataMismatch{measured: track, warnings: warnings}
+	var differences []string
+	if track.Duration > 0 && math.Abs(duration-track.Duration) > 3 {
+		differences = append(differences, fmt.Sprintf("duration (%.1f s to %.1f s)", track.Duration, duration))
 	}
 	mismatch.measured.Duration = duration
 	for _, field := range []struct {
@@ -225,11 +280,14 @@ func (a *App) validateUploadedAudio(path string, track Track, format string) err
 			return errors.New("Audio tags exceed 300 characters")
 		}
 		if normalized(actual) != normalized(*field.value) {
-			mismatch.differences = append(mismatch.differences, field.name)
+			differences = append(differences, field.name)
 			*field.value = actual
 		}
 	}
-	if len(mismatch.differences) > 0 {
+	if len(differences) > 0 {
+		mismatch.warnings = append(mismatch.warnings, "Preparing the audio changed its "+strings.Join(differences, ", ")+".")
+	}
+	if len(mismatch.warnings) > 0 {
 		return mismatch
 	}
 	return nil
@@ -314,7 +372,7 @@ func (a *App) uploadSourceAudio(w http.ResponseWriter, r *http.Request, u User, 
 		return
 	}
 	output := filepath.Join(stage, "audio"+ext)
-	track, err := a.prepareAudioUpload(r.Context(), input, output, format, source)
+	track, err := a.prepareAudioUpload(r.Context(), input, output, format, source, false)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return

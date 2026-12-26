@@ -213,3 +213,48 @@ esac
 	}
 	expect(t, admin.call("POST", "/api/v2/metadata/merge", mustJSON(map[string]any{"kind": "song", "source": "two", "uploadId": result.ID, "allowFormatChange": true}), ""), 202)
 }
+
+func TestManualReplacementMeasuresPlaybackWithoutDuration(t *testing.T) {
+	a, admin, songs := metadataLibraryFixture(t)
+	data := nativeFixtureAudio(t, "libmp3lame", "128k", ".mp3")
+	original := filepath.Join(a.musicDir, songs["two"].Path)
+	before, _ := hashFile(original)
+	a.ffprobePath = filepath.Join(t.TempDir(), "probe")
+	// Both the input and the prepared copy lack duration metadata.
+	if err := os.WriteFile(a.ffprobePath, []byte(`#!/bin/sh
+case "$*" in
+  */input.mp3|*/audio.mp3) echo '{"streams":[{"codec_type":"audio"}],"format":{"tags":{"title":"Song","artist":"Artist","album":"Album"}}}' ;;
+  *) exec ffprobe "$@" ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "/api/v2/metadata/replacement-upload?source=two"
+	expect(t, uploadAudioForTest(admin, endpoint, "bad.mp3", "bad-recording", make([]byte, 4096)), 400)
+	response := uploadAudioForTest(admin, endpoint, "song.mp3", "manual-recording", data)
+	expect(t, response, 201)
+	var result struct{ ID, Warning string }
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || !strings.Contains(result.Warning, "Measured 2.0 seconds") {
+		t.Fatal(response.Body.String(), err)
+	}
+	var staged string
+	if err := a.DB.QueryRow("SELECT path FROM metadata_audio_inputs WHERE id=?", result.ID).Scan(&staged); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.probeUpload(staged, "mp3"); err == nil {
+		t.Fatal("strict upload validation accepted missing duration")
+	}
+	if after, _ := hashFile(original); after != before {
+		t.Fatal("staging changed the original")
+	}
+	want, err := metadataAudioHash(context.Background(), staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, admin.call("POST", "/api/v2/metadata/merge", mustJSON(map[string]any{"kind": "song", "source": "two", "uploadId": result.ID, "allowFormatChange": true}), ""), 202)
+	a.runMetadata(context.Background())
+	got, err := metadataAudioHash(context.Background(), strings.TrimSuffix(original, ".flac")+".mp3")
+	if err != nil || got != want {
+		t.Fatal("replacement failed", err)
+	}
+}

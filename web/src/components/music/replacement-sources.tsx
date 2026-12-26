@@ -60,7 +60,7 @@ export function ReplacementUpload({ source, busy, onBusyChange, onSelect }: { so
     },
   });
   return <section aria-label="Upload replacement" className="space-y-2">
-    <Text className="my-1 text-xs">Choose one complete audio file, up to 1 GiB. Uploading validates and stages it; Confirm Merge/Replace starts the replacement.</Text>
+    <Text className="my-1 text-xs">Choose an audio file up to 1 GiB. You can listen before replacing. If validation raises a warning, you can still accept playable audio.</Text>
     <form noValidate onSubmit={event => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit(); }}>
       <form.AppField name="file">{field => <field.FileField label="Replacement audio file" description="FLAC, MP3, M4A, OGG, OPUS, WAV or AIFF" accept=".flac,.mp3,.m4a,.ogg,.opus,.wav,.aif,.aiff" disabled={busy} onFileValidate={file => { const result = audioUploadSchema.shape.file.safeParse(file); return result.success ? null : result.error.issues[0]?.message; }} />}</form.AppField>
       {upload.error && <Text role="alert">{upload.error.message}</Text>}
