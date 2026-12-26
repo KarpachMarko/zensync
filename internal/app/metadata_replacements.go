@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"zensync/internal/apple"
 )
@@ -308,6 +311,65 @@ func (a *App) reconcileFormatChange(jid, song string) (bool, error) {
 	return true, nil
 }
 
+// Manual replacements use the library tags and artwork. Retry with only the
+// audio stream, allowing detection of mislabeled files but never playlists.
+func (a *App) recoverReplacementAudio(ctx context.Context, input, output string, song Song) (Track, string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var track Track
+	track.Title, track.Artist.Name, track.Album.Title = song.Title, song.Artist, song.Album
+	info, err := os.Lstat(input)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1024 || info.Size() > maxAudioUpload {
+		return Track{}, "", "", errors.New("Audio must be a regular file between 1 KiB and 1 GiB")
+	}
+	for _, codec := range []string{"copy", "flac"} {
+		warning := "The original upload could not be prepared. Only the audio stream was copied."
+		if codec == "flac" {
+			output = filepath.Join(filepath.Dir(input), "recovered.flac")
+			warning = "The original format could not be copied. The preview and replacement use a FLAC conversion of the decoded audio."
+		}
+		if err := os.Remove(output); err != nil && !os.IsNotExist(err) {
+			return Track{}, "", "", err
+		}
+		_ = os.Remove(output + ".jpg")
+		// Cap expansion and reject any output that hits the limit.
+		var fs syscall.Statfs_t
+		if syscall.Statfs(filepath.Dir(input), &fs) != nil {
+			return Track{}, "", "", errors.New("Cannot check available storage")
+		}
+		limit := min(int64(maxAudioUpload), int64(fs.Bavail)*int64(fs.Bsize)-(64<<20))
+		if limit < 1024 {
+			return Track{}, "", "", errors.New("Insufficient storage for audio recovery")
+		}
+		cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin",
+			"-protocol_whitelist", "file,pipe", "-format_whitelist", "mp3,flac,mov,ogg,wav,aiff,aac,matroska,webm",
+			"-i", input, "-map", "0:a:0", "-map_metadata", "-1", "-map_metadata:s:a", "-1", "-map_chapters", "-1",
+			"-c:a", codec, "-fs", strconv.FormatInt(limit, 10), output)
+		protectChild(cmd)
+		var diagnostics decodedByteCount
+		cmd.Stderr = &diagnostics
+		if err := cmd.Run(); err != nil {
+			_ = os.Remove(output)
+			continue
+		}
+		prepared, err := os.Stat(output)
+		if err != nil || prepared.Size() >= limit {
+			return Track{}, "", "", errors.New("Recovered audio exceeds available storage or the 1 GiB limit")
+		}
+		duration, issues, err := measureReplacementAudio(ctx, output, uploadFormat(filepath.Ext(output)))
+		if err != nil {
+			_ = os.Remove(output)
+			continue
+		}
+		track.Duration = duration
+		if diagnostics > 0 || issues {
+			warning += " Playback may skip or end early."
+		}
+		return track, output, warning, nil
+	}
+	return Track{}, "", "", errors.New("Could not recover playable audio. Check the file format or export a new copy.")
+}
+
 func (a *App) replacementUpload(w http.ResponseWriter, r *http.Request, u User) {
 	source := r.URL.Query().Get("source")
 	if source == "" {
@@ -380,10 +442,18 @@ func (a *App) replacementUpload(w http.ResponseWriter, r *http.Request, u User) 
 		fail(w, 413, "Audio exceeds 1 GiB or could not be read")
 		return
 	}
-	track, err := a.prepareAudioUpload(r.Context(), rawPath, output, format, apple.Song{Title: current.Song.Title, Artist: current.Song.Artist, Album: current.Song.Album})
-	if err != nil {
-		fail(w, 400, err.Error())
-		return
+	track, err := a.prepareAudioUpload(r.Context(), rawPath, output, format, apple.Song{Title: current.Song.Title, Artist: current.Song.Artist, Album: current.Song.Album}, true)
+	result := map[string]string{"id": uid}
+	var mismatch *uploadMetadataMismatch
+	if err != nil && !errors.As(err, &mismatch) {
+		track, output, result["warning"], err = a.recoverReplacementAudio(r.Context(), rawPath, output, current.Song)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	} else if mismatch != nil {
+		track = mismatch.measured
+		result["warning"] = mismatch.Error()
 	}
 	f, err := os.Open(output)
 	if err != nil {
@@ -410,7 +480,7 @@ func (a *App) replacementUpload(w http.ResponseWriter, r *http.Request, u User) 
 	}
 	_ = os.Remove(rawPath)
 	keep = true
-	send(w, 201, map[string]string{"id": uid})
+	send(w, 201, result)
 }
 func (a *App) replacementInput(w http.ResponseWriter, r *http.Request, u User, uid, action string) {
 	var file, raw, checksum string
