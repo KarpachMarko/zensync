@@ -213,21 +213,29 @@ func (n *decodedByteCount) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (a *App) reviewReplacementAudio(ctx context.Context, path string, track Track, format string) error {
-	p, err := a.probeAudioStream(path, format)
-	if err != nil {
-		return err
-	}
+func measureReplacementAudio(ctx context.Context, path, format string) (float64, bool, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-f", format, "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1")
 	protectChild(cmd)
 	var samples, diagnostics decodedByteCount
 	cmd.Stdout, cmd.Stderr = &samples, &diagnostics
 	if cmd.Run() != nil || samples == 0 {
-		return errors.New("Could not decode playable audio from this file")
+		return 0, false, errors.New("Could not decode playable audio from this file")
 	}
 	duration := float64(samples) / (8000 * 2)
+	return duration, diagnostics > 0, nil
+}
+
+func (a *App) reviewReplacementAudio(ctx context.Context, path string, track Track, format string) error {
+	p, err := a.probeAudioStream(path, format)
+	if err != nil {
+		return err
+	}
+	duration, issues, err := measureReplacementAudio(ctx, path, format)
+	if err != nil {
+		return err
+	}
 	var warnings []string
-	if diagnostics > 0 {
+	if issues {
 		warnings = append(warnings, "Some audio could not be decoded. Playback may skip.")
 	}
 	if track.Duration == 0 || uploadDuration(p) == 0 {

@@ -258,3 +258,34 @@ esac
 		t.Fatal("replacement failed", err)
 	}
 }
+
+func TestManualReplacementRecoversAudioThatCannotBeCopiedToMP3(t *testing.T) {
+	a, admin, songs := metadataLibraryFixture(t)
+	// MPEG layer II probes as MPEG audio but the MP3 muxer rejects it.
+	data := nativeFixtureAudio(t, "mp2", "192k", ".mp2")
+	response := uploadAudioForTest(admin, "/api/v2/metadata/replacement-upload?source=two", "recording.mp3", "recover-audio", data)
+	expect(t, response, 201)
+	var result struct{ ID, Warning string }
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || !strings.Contains(result.Warning, "FLAC conversion") {
+		t.Fatal(response.Body.String(), err)
+	}
+	var staged string
+	if err := a.DB.QueryRow("SELECT path FROM metadata_audio_inputs WHERE id=?", result.ID).Scan(&staged); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(a.musicDir, songs["two"].Path)
+	want, err := metadataAudioHash(context.Background(), staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before, err := metadataAudioHash(context.Background(), original); err != nil || before == want {
+		t.Fatal("original changed before confirmation", err)
+	}
+	expect(t, admin.call("GET", "/api/v2/metadata/replacement-inputs/"+result.ID+"/audio", "", ""), 200)
+	expect(t, admin.call("POST", "/api/v2/metadata/merge", mustJSON(map[string]any{"kind": "song", "source": "two", "uploadId": result.ID, "allowFormatChange": true}), ""), 202)
+	a.runMetadata(context.Background())
+	got, err := metadataAudioHash(context.Background(), original)
+	if err != nil || got != want {
+		t.Fatal("recovered replacement failed", err)
+	}
+}
