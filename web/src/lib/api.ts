@@ -68,7 +68,7 @@ export async function upload(file: File): Promise<{ id: string }> {
   }
   return { id: data.id };
 }
-export async function uploadAudioFile(path: string, file: File, key: string): Promise<{ id: string }> {
+export async function uploadAudioFile(path: string, file: File, key: string): Promise<{ id: string; warning?: string }> {
   const response = await fetch("/api/v2" + path, {
     method: "POST",
     headers: {
@@ -83,7 +83,7 @@ export async function uploadAudioFile(path: string, file: File, key: string): Pr
   if (!response.ok) throw new Error(responseError(data, "Audio upload failed"));
   if (typeof data !== "object" || data === null || !("id" in data) || typeof data.id !== "string")
     throw new Error("Invalid audio upload response");
-  return { id: data.id };
+  return { id: data.id, ...("warning" in data && typeof data.warning === "string" ? { warning: data.warning } : {}) };
 }
 
 export async function uploadCoverFile(songID: string, file: File): Promise<{ id: string }> {
