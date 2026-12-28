@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -128,24 +127,12 @@ func (a *App) metadataCoverUpload(w http.ResponseWriter, r *http.Request, u User
 	send(w, 201, map[string]string{"id": token})
 }
 
-func publicArtworkIP(address netip.Addr) bool {
-	address = address.Unmap()
-	if !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() {
-		return false
-	}
-	for _, block := range []string{"100.64.0.0/10", "198.18.0.0/15", "192.0.0.0/24", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"} {
-		if netip.MustParsePrefix(block).Contains(address) {
-			return false
-		}
-	}
-	return true
-}
 func validateArtworkURL(ctx context.Context, u *url.URL) error {
 	if u == nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || (u.Port() != "" && u.Port() != "443") {
 		return errors.New("Use a public HTTPS image URL")
 	}
 	// Existing provider hosts remain compatible with mocked provider transports.
-	// Real requests are also checked and pinned in DialContext below.
+	// Real requests are also checked and pinned by dialPublic.
 	if metadataCoverHost(u) {
 		return nil
 	}
@@ -154,7 +141,7 @@ func validateArtworkURL(ctx context.Context, u *url.URL) error {
 		return errors.New("Image host could not be resolved")
 	}
 	for _, ip := range ips {
-		if !publicArtworkIP(ip) {
+		if !publicDestinationIP(ip) {
 			return errors.New("Use an image URL on a public host")
 		}
 	}
@@ -162,41 +149,7 @@ func validateArtworkURL(ctx context.Context, u *url.URL) error {
 }
 func (a *App) artworkClient() *http.Client {
 	client := *a.HTTP
-	if client.Transport == nil {
-		client.Transport = http.DefaultTransport
-	}
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		copy := transport.Clone()
-		copy.Proxy = nil
-		copy.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(address)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-			if err != nil {
-				return nil, err
-			}
-			for _, ip := range ips {
-				if !publicArtworkIP(ip) {
-					return nil, errors.New("Image host is not public")
-				}
-			}
-			var last error
-			for _, ip := range ips {
-				conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-				if err == nil {
-					return conn, nil
-				}
-				last = err
-			}
-			if last == nil {
-				last = errors.New("Image host has no public address")
-			}
-			return nil, last
-		}
-		client.Transport = copy
-	}
+	client.Transport = publicTransport(client.Transport)
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("Too many image redirects")

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +17,6 @@ import (
 )
 
 const hitmoOrigin = "https://eu.hitmoz.com"
-
-var hitmoAudioCDN = regexp.MustCompile(`^(cdn[0-9]{1,3}\.deliciousoranges\.com|s[0-9]{1,3}\.deliciouspeaches\.com)$`)
 
 type hitmoProvider struct{ app *App }
 type hitmoRecording struct {
@@ -79,28 +77,18 @@ func (p hitmoProvider) fetch(ctx context.Context, path, byteRange string, stream
 	client := *p.app.HTTP
 	client.Jar = nil
 	client.Timeout = 2 * time.Minute
-	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		// Follow one redirect to a known delivery host for the same recording.
-		u := next.URL
-		music := strings.HasPrefix(path, "/get/music/")
-		cut := strings.HasPrefix(path, "/get/cuts/")
-		if len(via) != 1 || (!music && !cut) || u.Scheme != "https" || u.User != nil ||
-			!hitmoAudioCDN.MatchString(u.Host) || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("Untrusted Hitmo redirect")
-		}
-		original := via[0].URL.Path
-		oranges := strings.HasSuffix(u.Host, ".deliciousoranges.com")
-		alternatePath := oranges && (music || (streaming && cut)) && (u.Path == "/s2"+original || u.Path == "/s3"+original)
-		s4Cut := oranges && streaming && cut && u.Path == "/s4"+original
-		if u.Path != original && u.Path != "/s1"+original && !alternatePath && !s4Cut {
-			return errors.New("Untrusted Hitmo redirect")
-		}
-		next.Header.Del("Cookie")
-		next.Header.Del("Authorization")
-		return nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("Untrusted Hitmo redirect") }
+	if strings.HasPrefix(path, "/get/music/") || (streaming && strings.HasPrefix(path, "/get/cuts/")) {
+		client.Transport = publicTransport(client.Transport)
+		client.CheckRedirect = checkHitmoRedirect
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		// Redirect URLs can contain signed query parameters.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
 		return nil, fmt.Errorf("Hitmo request failed: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK && !(streaming && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable)) {
@@ -108,6 +96,21 @@ func (p hitmoProvider) fetch(ctx context.Context, path, byteRange string, stream
 		return nil, fmt.Errorf("Hitmo returned HTTP %d", resp.StatusCode)
 	}
 	return resp, nil
+}
+
+func checkHitmoRedirect(next *http.Request, via []*http.Request) error {
+	u := next.URL
+	if len(via) > 5 || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || (u.Port() != "" && u.Port() != "443") {
+		return errors.New("Untrusted Hitmo redirect")
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !publicDestinationIP(ip) {
+		return errors.New("Untrusted Hitmo redirect")
+	}
+	next.Header.Del("Cookie")
+	next.Header.Del("Authorization")
+	next.Header.Del("Proxy-Authorization")
+	next.Header.Del("Referer")
+	return nil
 }
 
 func hitmoAttr(n *html.Node, key string) string {
