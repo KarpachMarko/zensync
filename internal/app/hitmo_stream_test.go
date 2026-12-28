@@ -123,16 +123,9 @@ func TestHitmoStreamSelectsAudioAndSupportsDeliveryPaths(t *testing.T) {
 		rejected                       bool
 	}{
 		{"low quality", lowPath, "https://cdn13.deliciousoranges.com/s1" + lowPath, "/s1" + lowPath, false},
-		{"observed s2 cut redirect", lowPath, "https://cdn5.deliciousoranges.com/s2" + lowPath, "/s2" + lowPath, false},
-		{"reported s3 cut redirect", lowPath, "https://cdn5.deliciousoranges.com/s3" + lowPath, "/s3" + lowPath, false},
-		{"reported s4 cut redirect", lowPath, "https://cdn13.deliciousoranges.com/s4" + lowPath, "/s4" + lowPath, false},
-		{"s4 redirect changes the recording", lowPath, "https://cdn13.deliciousoranges.com/s4/get/cuts/other.mp3", "", true},
-		{"s4 on another CDN", lowPath, "https://s3.deliciouspeaches.com/s4" + lowPath, "", true},
-		{"s4 full recording", "/get/music/42.mp3", "https://cdn13.deliciousoranges.com/s4/get/music/42.mp3", "", true},
-		{"s3 redirect changes the recording", lowPath, "https://cdn5.deliciousoranges.com/s3/get/cuts/other.mp3", "", true},
-		{"s3 redirect changes the host", lowPath, "https://other.example/s3" + lowPath, "", true},
-		{"s2 redirect changes the recording", lowPath, "https://cdn5.deliciousoranges.com/s2/get/cuts/other.mp3", "", true},
-		{"s2 redirect changes the host", lowPath, "https://other.example/s2" + lowPath, "", true},
+		{"new CDN and path", lowPath, "https://new.example/v9/opaque?token=abc", "/v9/opaque", false},
+		{"private address", lowPath, "https://192.168.1.1/audio", "", true},
+		{"insecure redirect", lowPath, "http://other.example/audio", "", true},
 		{"reported delivery host", "/get/music/20260506/Artist_-_Song_42.mp3", "https://s3.deliciouspeaches.com/get/music/20260506/Artist_-_Song_42.mp3", "/get/music/20260506/Artist_-_Song_42.mp3", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

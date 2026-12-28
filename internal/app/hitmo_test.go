@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -93,7 +94,7 @@ func TestHitmoAcquisition(t *testing.T) {
 			io.WriteString(w, hitmoFixture)
 			return
 		}
-		if r.URL.Path == "/s1/get/music/20260506/Artist_-_Song_42.mp3" || r.URL.Path == "/s2/get/music/20260506/Artist_-_Song_42.mp3" || r.URL.Path == "/s3/get/music/20260506/Artist_-_Song_42.mp3" {
+		if r.URL.Path == "/s1/get/music/20260506/Artist_-_Song_42.mp3" || r.URL.RequestURI() == "/delivery/new?signature=abc" {
 			w.Header().Set("Content-Type", "audio/mpeg")
 			data, _ := os.ReadFile(audio)
 			w.Write(data)
@@ -105,20 +106,10 @@ func TestHitmoAcquisition(t *testing.T) {
 		switch mode {
 		case "cdn":
 			http.Redirect(w, r, "https://cdn13.deliciousoranges.com/s1"+r.URL.Path, 302)
-		case "s2-cdn":
-			http.Redirect(w, r, "https://cdn2.deliciousoranges.com/s2"+r.URL.Path, 302)
-		case "wrong-s2-file":
-			http.Redirect(w, r, "https://cdn2.deliciousoranges.com/s2/get/music/other.mp3", 302)
-		case "s3-cdn":
-			http.Redirect(w, r, "https://cdn5.deliciousoranges.com/s3"+r.URL.Path, 302)
-		case "wrong-s3-file":
-			http.Redirect(w, r, "https://cdn5.deliciousoranges.com/s3/get/music/other.mp3", 302)
-		case "wrong-s3-host":
-			http.Redirect(w, r, "https://other.example/s3"+r.URL.Path, 302)
-		case "wrong-cdn-file":
-			http.Redirect(w, r, "https://cdn13.deliciousoranges.com/s1/get/music/other.mp3", 302)
+		case "new-cdn":
+			http.Redirect(w, r, "https://new.example/delivery/new?signature=abc", 302)
 		case "redirect":
-			http.Redirect(w, r, "https://evil.test/file", 302)
+			http.Redirect(w, r, "https://127.0.0.1/file", 302)
 		case "html":
 			io.WriteString(w, "<html>Denied</html>")
 		default:
@@ -143,13 +134,8 @@ func TestHitmoAcquisition(t *testing.T) {
 		{"audio", `["320"]`, false},
 		{"html", `["128"]`, false},
 		{"redirect", `["128"]`, false},
-		{"wrong-cdn-file", `["128"]`, false},
 		{"cdn", `["128"]`, true},
-		{"s2-cdn", `["128"]`, true},
-		{"wrong-s2-file", `["128"]`, false},
-		{"s3-cdn", `["128"]`, true},
-		{"wrong-s3-file", `["128"]`, false},
-		{"wrong-s3-host", `["128"]`, false},
+		{"new-cdn", `["128"]`, true},
 		{"audio", `["128"]`, true},
 	} {
 		mode = tc.mode
@@ -210,4 +196,61 @@ func TestHitmoLive(t *testing.T) {
 		t.Fatalf("live seek: %d %d bytes: %s", response.Code, response.Body.Len(), response.Body.String())
 	}
 	t.Log("Validated live full-song streaming byte range")
+}
+
+func TestHitmoRedirectPolicy(t *testing.T) {
+	for _, raw := range []string{"http://cdn.example/file", "https://user:pass@cdn.example/file", "https://cdn.example:8443/file", "https://10.1.1.1/", "https://169.254.169.254/", "https://[::ffff:127.0.0.1]/", "https://[fd00::1]/", "https://[64:ff9b::a00:1]/"} {
+		req, err := http.NewRequest("GET", raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checkHitmoRedirect(req, []*http.Request{req}) == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	req, _ := http.NewRequest("GET", "https://new.example:443/media?token=a", nil)
+	for _, key := range []string{"Cookie", "Authorization", "Proxy-Authorization", "Referer"} {
+		req.Header.Set(key, "secret")
+	}
+	if err := checkHitmoRedirect(req, make([]*http.Request, 5)); err != nil || len(req.Header) != 0 {
+		t.Fatalf("redirect: %v headers: %v", err, req.Header)
+	}
+	if checkHitmoRedirect(req, make([]*http.Request, 6)) == nil {
+		t.Fatal("accepted sixth redirect")
+	}
+}
+
+func TestHitmoRedirectScope(t *testing.T) {
+	var second atomic.Bool
+	a := losslessFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/song/42", "/get/music/42.mp3":
+			http.Redirect(w, r, "https://new.example/second", 302)
+		case "/second":
+			second.Store(true)
+			http.Redirect(w, r, "https://[::1]/private?token=secret", 302)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	})
+	for _, path := range []string{"/song/42", "/get/music/42.mp3"} {
+		resp, err := (hitmoProvider{a}).request(context.Background(), path)
+		if err == nil {
+			resp.Body.Close()
+			t.Fatalf("followed unsafe redirect from %s", path)
+		}
+		if strings.Contains(err.Error(), "secret") || second.Load() != strings.HasPrefix(path, "/get/") {
+			t.Fatalf("unexpected redirect from %s: %v", path, err)
+		}
+	}
+}
+
+func TestPublicDialRejectsLocalhost(t *testing.T) {
+	conn, err := dialPublic(context.Background(), "tcp", "localhost:443")
+	if conn != nil {
+		conn.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "not public") {
+		t.Fatalf("expected local address rejection, got %v", err)
+	}
 }

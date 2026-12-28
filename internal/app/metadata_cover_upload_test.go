@@ -148,7 +148,7 @@ func TestCoverUploadThenRemovePreservesSong(t *testing.T) {
 }
 func TestPublicArtworkURLsAndRedirects(t *testing.T) {
 	for _, ip := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "100.64.0.1", "192.168.1.1"} {
-		if publicArtworkIP(netip.MustParseAddr(ip)) {
+		if publicDestinationIP(netip.MustParseAddr(ip)) {
 			t.Fatal("Private address allowed", ip)
 		}
 	}
